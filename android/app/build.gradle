@@ -1,0 +1,42 @@
+plugins { id 'com.android.application' }
+
+// 打包时把网页文件放进安装包，并写入服务器地址：-PbbBase=https://...
+def base = (project.findProperty('bbBase') ?: '').toString().replaceAll('/+$', '')
+if (base && !(base ==~ /https:\/\/[A-Za-z0-9.:-]+/)) throw new GradleException('bbBase 要写成 https://域名')
+def spare = (project.findProperty('bbSpare') ?: '').toString().replaceAll('/+$', '')
+if (spare && !(spare ==~ /https:\/\/[A-Za-z0-9.:-]+/)) throw new GradleException('bbSpare 要写成 https://域名')
+def code = (project.findProperty('bbCode') ?: '1') as Integer
+def webOut = layout.buildDirectory.dir('webassets')
+def copyWeb = tasks.register('copyWeb', Copy) {
+    inputs.property('base', base); inputs.property('spare', spare); inputs.property('code', code)
+    from(rootProject.file('../web')) { into 'web'; exclude 'config.js', 'manifest.webmanifest', 'app.json', '*.apk', '*.exe' }
+    into webOut
+    doLast { def f = webOut.get().file('web/config.js').asFile; f.parentFile.mkdirs(); f.setText("window.BB_BASE = '${base}'; window.BB_SPARE = '${spare}'; window.BB_CODE = ${code};\n", 'UTF-8') }
+}
+
+android {
+    namespace 'com.shuaxinzhixing.baobao'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.shuaxinzhixing.baobao'
+        minSdk 26
+        targetSdk 34
+        versionCode code
+        versionName "1.0.${code}"
+    }
+    signingConfigs {
+        release {
+            if (System.getenv('BB_KEYSTORE')) {
+                storeFile file(System.getenv('BB_KEYSTORE'))
+                storePassword System.getenv('BB_KEY_PASS')
+                keyAlias 'baobao'
+                keyPassword System.getenv('BB_KEY_PASS')
+            }
+        }
+    }
+    buildTypes { release { minifyEnabled false; if (System.getenv('BB_KEYSTORE')) signingConfig signingConfigs.release } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    sourceSets.main.assets.srcDir webOut
+    lint { abortOnError false; checkReleaseBuilds false }
+}
+tasks.named('preBuild') { dependsOn copyWeb }

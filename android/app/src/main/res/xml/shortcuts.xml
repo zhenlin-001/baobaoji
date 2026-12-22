@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="say" android:enabled="true" android:icon="@drawable/ic_mic" android:shortcutShortLabel="@string/say" android:shortcutLongLabel="@string/say">
+        <intent android:action="com.shuaxinzhixing.baobao.SAY" android:targetPackage="com.shuaxinzhixing.baobao" android:targetClass="com.shuaxinzhixing.baobao.MainActivity" />
+    </shortcut>
+</shortcuts>
