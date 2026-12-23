@@ -60,7 +60,17 @@
   // 是在问，不是在记
   D.asking = function (s) { s = String(s).trim(); return /[?？]$/.test(s) || /(吗|呢|么|没有|不|多少|几次|几天|怎么样|怎样|咋样|如何|为什么|够不够|好不好|健不健全|正不正常)[啊呀呢吧。]*$/.test(s) && /多少|几|吗|怎么样|怎样|咋样|如何|为什么|够|好不好|有没有|是不是|正常|健全|全不全|分析/.test(s) || /^(帮我|给我|麻烦)?(分析|看看|总结|评估|对比|说说)/.test(s); };
 
-  D.parse = function (text, today, now, sups, bowl) {
+  // 说的是哪个宝宝：先认小名，再认老大老二；“两个都”是全部。返回第几个，没说返回空
+  var ORD = [/老大|大宝|大的那个/, /老二|二宝|小的那个/, /老三|三宝/, /老四|四宝/], ALL = /(两|俩|三|四|几)个?(宝宝|孩子|娃|人)?都|(两|俩|三|四|几)个(宝宝|孩子|娃)|^都(喝|吃|拉|量|去|出|补|换)|一人(?=\d|[一二两三四五六七八九十半])|每人|各(喝|吃)|他俩|她俩|哥俩|姐俩|姐妹俩|兄弟俩|兄妹俩|姐弟俩/;
+  D.who = function (s, kids) { var o = [], r = String(s); kids.map(function (k, i) { return [k.name, i]; }).sort(function (a, b) { return b[0].length - a[0].length; }).forEach(function (k) { if (k[0] && r.indexOf(k[0]) >= 0) { o.push(k[1]); r = r.split(k[0]).join(' '); } }); if (!o.length) ORD.forEach(function (re, i) { if (i < kids.length && re.test(r)) o.push(i); }); if (!o.length && ALL.test(r.trim())) return kids.map(function (k, i) { return i; }); return o.sort(); };
+  D.anon = function (s, kids) { s = String(s); kids.forEach(function (k) { if (k.name) s = s.split(k.name).join(''); }); return s.replace(/老[大二三四]|[大二三四]宝|(两|俩|三|四|几)个(宝宝|孩子|娃|人)?都|(两|俩|三|四|几)个(宝宝|孩子|娃)|[哥姐]俩|姐妹俩|兄弟俩|兄妹俩|姐弟俩|[他她]俩|每人|一人(?=\d|[一二两三四五六七八九十半])/g, ''); };
+
+  D.parse = function (text, today, now, sups, bowl, kids) {
+    if (kids && kids.length > 1) {                                             // 几个宝宝：按标点断开，各段记住说的是谁，再分别识别
+      var cur = [], g = [], any = D.body(text) || /^\s*(想问|要问|问一?下?)/.test(text); if (any) { cur = D.who(text, kids); return D.parse(D.anon(text, kids), today, now, sups, bowl).map(function (r) { r.kids = cur; return r; }); }
+      String(text).split(/([，。；！,;!\n]|然后|接着|另外|还有就是)/).forEach(function (c) { var w = D.who(c, kids); if (w.length && w.join() !== cur.join()) { cur = w; g.push([cur, '']); } else if (!g.length) g.push([cur, '']); g[g.length - 1][1] += D.anon(c, kids); });
+      return g.reduce(function (o, x) { return o.concat(D.parse(x[1], today, now, sups, bowl).map(function (r) { r.kids = x[0]; return r; })); }, []);
+    }
     var day = today, time = now, said = false, out = [], push = function (kind, o) { var r = { kind: kind, day: day, time: time, ml: 0, mins: 0, name: '', note: '', kg: 0, cm: 0, hc: 0, form: '', color: '', grp: '', src: '', unsure: '' }; for (var k in o) r[k] = o[k]; out.push(r); };
     var wh = D.body(text), qm = String(text).match(/^\s*(?:想问|要问|问一?下?)(?:一?下)?医生[：:，,]?\s*(.+)$/); if (qm) { push('q', { name: qm[1].trim() }); return out; }
     if (wh) { text = wh.rest; (function () { var o = { kg: wh.kg || 0, cm: wh.cm || 0, hc: wh.hc || 0, src: wh.src }; o.name = D.bodyName(o); o.unsure = D.bodyWhy(o) || (o.kg > 14 && !wh.unit ? '体重 ' + o.kg + ' 是公斤吗' : ''); push('body', o); if (/昨天|前天/.test(text)) out[0].day = D.add(today, /前天/.test(text) ? -2 : -1); if (out[0].day !== today) out[0].time = ''; })(); text = text.replace(/今天|昨天|前天|去?(儿保|体检|社康|医院)(量|测|称)?了?一?下?|(量|测|称)了?一?下?/g, ''); }

@@ -1,5 +1,6 @@
 package com.shuaxinzhixing.baobao;
 
+import android.annotation.SuppressLint;
 import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -9,13 +10,10 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
+import android.os.Handler;
+import android.os.Looper;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebView;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import org.json.JSONArray;
@@ -23,56 +21,76 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * 主动提醒。国内安卓没有统一的推送，所以由手机自己在白天每两小时醒一次，去服务器问有没有新的提醒，有就弹通知。
- * 分析和判断都在服务器上，这里只负责取和弹。
+ * 主动提醒。记录是加密的，服务器看不懂，所以由手机自己在白天每两小时醒一次：
+ * 不开界面，悄悄打开安装包里的网页，同步、算提醒，有新的就弹通知，做完就关。
  */
 public class Watch extends BroadcastReceiver {
-    private static final String PULL = "pull", CH = "bell", CH_SOFT = "note";
+    private static final String CH = "bell", CH_SOFT = "note";
+    private static final int LIMIT = 45000;       // 系统给后台广播 60 秒，留点余量
+    private static WebView web;                   // 同一时间只跑一个
 
     @Override
-    public void onReceive(Context c, Intent i) {       // 到点、开机、升级、改时间：都是排下一次，再取一次
+    public void onReceive(Context c, Intent i) {       // 到点、开机、升级、改时间：都是排下一次，再看一遍
         arm(c);
-        PendingResult r = goAsync();
-        new Thread(() -> {
-            try {
-                pull(c);
-            } finally {
-                r.finish();
-            }
-        }).start();
+        if (!on(c) || web != null) return;
+        run(c.getApplicationContext(), goAsync());
     }
 
     private static SharedPreferences sp(Context c) {
         return c.getSharedPreferences("watch", Context.MODE_PRIVATE);
     }
 
-    /** 页面交来的：令牌、服务器地址、已经看到哪一条。退出登录时是空的，跟着清掉。 */
-    static synchronized void save(Context c, String json) {
-        JSONObject o;
-        try {
-            o = new JSONObject(json);
-        } catch (JSONException e) {
-            return;
-        }
-        String since = o.optString("since"), old = sp(c).getString("since", ""), token = o.optString("token");
-        if (token.isEmpty()) {
-            sp(c).edit().clear().apply();
-            c.getSystemService(NotificationManager.class).cancelAll();
-        } else {
-            JSONArray b = o.optJSONArray("bases");
-            sp(c).edit().putString("token", token).putString("base", o.optString("base")).putString("bases", b == null ? "[]" : b.toString()).putString("since", since.compareTo(old) > 0 ? since : old).apply();
-        }
+    private static boolean on(Context c) {
+        return sp(c).getBoolean("on", false);
+    }
+
+    /** 页面登录了是 on，退出登录是空的。 */
+    static synchronized void save(Context c, String s) {
+        sp(c).edit().clear().putBoolean("on", "on".equals(s)).apply();
+        if (!"on".equals(s)) c.getSystemService(NotificationManager.class).cancelAll();
         arm(c);
     }
 
     static void arm(Context c) {
         AlarmManager am = c.getSystemService(AlarmManager.class);
-        PendingIntent p = PendingIntent.getBroadcast(c, 0, new Intent(c, Watch.class).setAction(PULL), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent p = PendingIntent.getBroadcast(c, 0, new Intent(c, Watch.class).setAction("pull"), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         am.cancel(p);
-        if (sp(c).getString("token", "").isEmpty()) return;
-        LocalDateTime now = LocalDateTime.now(), t = now.withMinute(25).withSecond(0);      // 服务器每小时 10 分看一遍，稍后来取
+        if (!on(c)) return;
+        LocalDateTime now = LocalDateTime.now(), t = now.withMinute(25).withSecond(0);
         do t = t.plusHours(1); while (t.getHour() < 8 || t.getHour() > 21 || t.getHour() % 2 == 1);
         am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, t.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(), p);
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private static void run(Context c, PendingResult r) {
+        Handler h = new Handler(Looper.getMainLooper());
+        boolean[] over = {false};
+        Runnable end = () -> {
+            if (over[0]) return;
+            over[0] = true;
+            if (web != null) web.destroy();
+            web = null;
+            r.finish();
+        };
+        try {
+            web = new WebView(c);
+            MainActivity.setup(web, c);
+            web.addJavascriptInterface(new Object() {
+                @JavascriptInterface
+                public void ring(String json) {
+                    Watch.ring(c, json);
+                }
+
+                @JavascriptInterface
+                public void done() {
+                    h.postDelayed(end, 300);       // 等本机数据写完
+                }
+            }, "BBA");
+            web.loadUrl(MainActivity.HOME + "?bg=1");
+            h.postDelayed(end, LIMIT);
+        } catch (RuntimeException e) {
+            end.run();                             // 系统网页组件正在更新之类，下次再看
+        }
     }
 
     static void channels(Context c) {
@@ -84,18 +102,13 @@ public class Watch extends BroadcastReceiver {
         nm.createNotificationChannel(b);
     }
 
-    private static void pull(Context c) {
-        String since = sp(c).getString("since", ""), s;
+    /** 页面交来要弹的几条。 */
+    static void ring(Context c, String json) {
         try {
-            s = get(c, "/api/bb/bells?since=" + URLEncoder.encode(since, "UTF-8"));
-            if (s == null) return;
-            JSONArray l = new JSONObject(s).optJSONArray("list");
-            if (l == null || l.length() == 0) return;
-            String top = l.optJSONObject(0).optString("at");
-            if (!since.isEmpty()) for (int i = Math.min(l.length(), 4) - 1; i >= 0; i--) show(c, l.optJSONObject(i));       // 刚装好第一次取，只记住看到哪了
-            if (top.compareTo(since) > 0 && !sp(c).getString("token", "").isEmpty()) sp(c).edit().putString("since", top).apply();
-        } catch (IOException | JSONException e) {
-            // 下次再取
+            JSONArray l = new JSONArray(json);
+            for (int i = Math.min(l.length(), 4) - 1; i >= 0; i--) show(c, l.optJSONObject(i));
+        } catch (JSONException e) {
+            // 内容不对就不弹
         }
     }
 
@@ -107,49 +120,11 @@ public class Watch extends BroadcastReceiver {
         PendingIntent open = PendingIntent.getActivity(c, 2, new Intent(c, MainActivity.class).setAction("com.shuaxinzhixing.baobao.BELLS"), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification cover = new Notification.Builder(c, ch).setSmallIcon(R.drawable.ic_note).setColor(0xFFECA876).setContentTitle("宝宝记").setContentText("有一条提醒").build();
         Notification x = new Notification.Builder(c, ch).setSmallIcon(R.drawable.ic_note).setColor(0xFFECA876).setContentTitle(o.optString("title")).setContentText(text).setStyle(new Notification.BigTextStyle().bigText(text.length() > 400 ? text.substring(0, 400) + "…" : text))
-            .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(cover).setAutoCancel(true).setContentIntent(open).build();
+            .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(cover).setAutoCancel(true).setOnlyAlertOnce(true).setContentIntent(open).build();
         try {
             c.getSystemService(NotificationManager.class).notify(n, x);
         } catch (SecurityException e) {
             // 没给通知权限，“我的”里会提示
         }
-    }
-
-    private static String get(Context c, String path) {
-        String token = sp(c).getString("token", ""), base = sp(c).getString("base", "");
-        if (token.isEmpty()) return null;
-        JSONArray order = new JSONArray().put(base), all;
-        try {
-            all = new JSONArray(sp(c).getString("bases", "[]"));
-        } catch (JSONException e) {
-            all = new JSONArray();
-        }
-        for (int i = 0; i < all.length(); i++) if (!base.equals(all.optString(i))) order.put(all.optString(i));
-        for (int i = 0; i < order.length(); i++) {
-            String b = order.optString(i);
-            if (!b.startsWith("https://") && !(BuildConfig.DEBUG && b.startsWith("http://10.0.2.2:"))) continue;
-            try {
-                HttpURLConnection h = (HttpURLConnection) new URL(b + path).openConnection();
-                h.setConnectTimeout(8000);
-                h.setReadTimeout(10000);
-                h.setUseCaches(false);
-                h.setRequestProperty("Authorization", token);
-                int code = h.getResponseCode();
-                if (code != 200) {
-                    h.disconnect();
-                    if (code < 500) return null;
-                    continue;
-                }
-                ByteArrayOutputStream buf = new ByteArrayOutputStream();
-                try (InputStream in = h.getInputStream()) {
-                    byte[] x = new byte[8192];
-                    for (int n; (n = in.read(x)) > 0; ) buf.write(x, 0, n);
-                }
-                return new String(buf.toByteArray(), StandardCharsets.UTF_8);
-            } catch (IOException e) {
-                // 换下一个地址
-            }
-        }
-        return null;
     }
 }

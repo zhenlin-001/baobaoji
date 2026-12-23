@@ -15,7 +15,7 @@ def until(f, t=30):
         time.sleep(.5)
     raise AssertionError("等不到")
 def page():
-    pid = until(lambda: sh(f"pidof {P}").strip()); adb("forward", "tcp:9333", f"localabstract:webview_devtools_remote_{pid}"); u = until(lambda: json.loads(urllib.request.urlopen("http://127.0.0.1:9333/json").read())[0]["webSocketDebuggerUrl"]); return websocket.create_connection(u, suppress_origin=True)
+    pid = until(lambda: sh(f"pidof {P}").strip()); adb("forward", "tcp:9333", f"localabstract:webview_devtools_remote_{pid}"); u = until(lambda: next(x for x in json.loads(urllib.request.urlopen("http://127.0.0.1:9333/json").read()) if "bg=1" not in x["url"])["webSocketDebuggerUrl"]); return websocket.create_connection(u, suppress_origin=True)
 def js(x):
     w = page(); w.send(json.dumps({"id": 1, "method": "Runtime.evaluate", "params": {"expression": f"(async()=>{x})()", "awaitPromise": True, "returnByValue": True}}))
     while True:
@@ -27,14 +27,14 @@ def tap(rx):
     if m: a = [int(v) for v in m.groups()]; sh(f"input tap {(a[0]+a[2])//2} {(a[1]+a[3])//2}")
     return bool(m)
 try:
-    a = setup(B, M, "lin"); STATE["see"] = {"what": "poop", "form": "软", "color": "黄", "sure": True}; today = str((datetime.datetime.utcnow() + datetime.timedelta(hours=8)).date())
-    sh(f"am start -W -n {P}/.MainActivity"); until(lambda: js("window.bbReady")); js("Net.login('lin','password1').then(()=>1)"); time.sleep(3); png("login"); ok(js("!!Net.me")); ok(json.loads(js("BBA.state()"))["notify"] is True)
-    # 后台取提醒：别的手机记了一条红色大便，这台退到桌面，后台被叫醒后弹通知
-    sh("input keyevent 3"); time.sleep(2); T = {"id": "r" * 15, "kind": "poop", "day": today, "time": "00:05", "color": "红", "cu": 5, "name": "", "note": "", "said": ""}
-    js("Net.sync().then(()=>1)"); seen = js("Net.bells.length"); w = {"id": "s" * 15, "kind": "poop", "day": today, "time": "00:04", "color": "灰白", "cu": 5, "name": "", "note": "", "said": ""}; call(B, "POST", "/api/bb/sync", {"since": "", "push": [w]}, a); until(lambda: js("Net.sync().then(()=>Net.bells.length)") == seen + 1); time.sleep(1)
-    sh(f"am kill {P}"); call(B, "POST", "/api/bb/sync", {"since": "", "push": [T]}, a); sh(f"am broadcast -n {P}/.Watch -a test"); note = until(lambda: (lambda d: d if "大便颜色发红" in d else "")(sh("dumpsys notification --noredact"))); ok(note.count("大便颜色发白") == 0, "看过的不再弹"); ok(f"{P}" in sh("dumpsys alarm") and re.search(r"RTC_WAKEUP[^\n]*" + P, sh("dumpsys alarm")) is not None, "下一次已排好")
+    A = Phone(B, "lin", "爸爸"); models(A, M); a = A.t; mom = Phone(B, "mom", "妈妈", join=A.join); STATE["see"] = {"what": "poop", "form": "软", "color": "黄", "sure": True}; today = str((datetime.datetime.utcnow() + datetime.timedelta(hours=8)).date())
+    sh(f"am start -W -n {P}/.MainActivity"); until(lambda: js("window.bbReady")); js("Net.login('lin','correct-horse').then(()=>1)"); time.sleep(3); print("算密码用时（毫秒）：", js("(async()=>{const t=Date.now();await Safe.pass('x','y');return Date.now()-t})()")); png("login"); ok(js("!!Net.me")); ok(json.loads(js("BBA.state()"))["notify"] is True)
+    # 后台：别的手机记了大便。软件退到桌面但还活着，当场弹；被系统关掉以后，定时醒来也能弹
+    G = lambda i, c, title: ({"id": i * 15, "kind": "poop", "day": today, "time": "00:05", "color": c, "cu": 5, "name": "", "note": "", "said": "", "by": mom.id, "who": "妈妈", "bb": "a"}, {"bb": "a", "key": "a:blood:" + i * 15, "code": "blood", "day": today, "level": 3, "title": title, "text": "请尽快联系医生"}); notes = lambda: sh("dumpsys notification --noredact").split("Notification List")[-1].split("mArchive")[0]
+    js("Net.sync().then(()=>1)"); time.sleep(1); sh("input keyevent 3"); time.sleep(3); r, g = G("s", "灰白", "大便颜色发白"); mom.sync(r, ring=[g]); until(lambda: "大便颜色发白" in notes(), 20); ok(True)
+    sh(f"am kill {P}"); time.sleep(2); ok(not sh(f"pidof {P}").strip(), "进程已经被关掉"); r, g = G("r", "红", "大便颜色发红"); mom.sync(r, ring=[g]); sh(f"am broadcast -n {P}/.Watch -a test"); until(lambda: "大便颜色发红" in notes(), 50); ok(re.search(r"RTC_WAKEUP[^\n]*" + P, sh("dumpsys alarm")) is not None, "下一次已排好")
     sh("cmd statusbar expand-notifications"); time.sleep(3); png("notice"); ok(tap('text="大便颜色发红"')); time.sleep(6); png("bells"); ok("大便颜色发红" in until(lambda: js("document.querySelector('.sheet').innerText")))
-    sh(f"am broadcast -n {P}/.Watch -a test"); time.sleep(4); ok("大便颜色发红" not in sh("dumpsys notification --noredact").split("Notification List")[-1].split("mArchive")[0], "点过的不重复弹")
+    sh(f"am broadcast -n {P}/.Watch -a test"); time.sleep(9); ok("大便颜色" not in notes(), "看过的都收掉，也不重复弹")
     ok(js("document.querySelectorAll('.al,.bb i').length") == 0, "看过就不再挂红点")
     # 相机
     js("(window.said=[],new MutationObserver(()=>said.push(document.querySelector('#toast').innerText)).observe(document.querySelector('#toast'),{childList:true}),1)"); print("浏览器：", js("navigator.userAgent")); js("bbApp.back()"); js("document.querySelector('.dock [data-a=snap]').click()"); time.sleep(6); png("camera"); cam = sh("dumpsys activity activities | grep -m1 ResumedActivity"); print("相机：", cam)
@@ -46,6 +46,6 @@ try:
             if tap('resource-id="[^"]*(?:done_button|btn_done)"') or tap('content-desc="(?:Done|Review done)"'): break
         try: t = until(lambda: (lambda x: x if "看看对不对" in x else "")(js("(document.querySelector('.sheet')||{}).innerText||''")), 25)
         except AssertionError: png("look"); print("页面提示：", js("said")); print(adb("logcat", "-d", "-t", "400")[-6000:]); raise
-        ok("性状" in t and js("document.querySelector('.ph[data-img]').style.backgroundImage.startsWith('url')")); time.sleep(1); png("look"); js("document.querySelector('#ef .acts .btn:last-child').click()"); pid = until(lambda: js("(Net.list().find(t=>t.pic)||{}).pic")); r = urllib.request.urlopen(urllib.request.Request(f"{B}/api/bb/pic/{pid}", headers={"Authorization": a})); ok(r.status == 200 and len(r.read()) > 3000, "照片到了服务器"); ok("shot.jpg" not in sh(f"run-as {P} ls cache"), "手机里不留原图")
+        ok("性状" in t and js("document.querySelector('.ph[data-img]').style.backgroundImage.startsWith('url')")); time.sleep(1); png("look"); js("document.querySelector('#ef .acts .btn:last-child').click()"); pid = until(lambda: js("(Net.list().find(t=>t.pic)||{}).pic")); r = urllib.request.urlopen(urllib.request.Request(f"{B}/api/bb/shot/{pid}", headers={"Authorization": a})); ok(F.opn(A.key, r.read(), "pic:" + pid)[:2] == b"\xff\xd8", "照片加密后到了服务器"); js(f"document.querySelector('.row [data-a=pic]').click()"); time.sleep(2); png("photo"); js("document.querySelector('[data-keep]').click()"); until(lambda: "宝宝记" in sh("content query --uri content://media/external/images/media --projection _display_name:relative_path"), 10); ok(True); ok("shot.jpg" not in sh(f"run-as {P} ls cache"), "手机里不留原图")
     print(f"模拟手机流程：{n} 项通过")
 finally: p.kill()

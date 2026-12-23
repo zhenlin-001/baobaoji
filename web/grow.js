@@ -163,5 +163,15 @@
     return o;
   };
   G.QUIET = { gap: 3, milk: 2, food: 3, kinds: 6, nopoop: 2, loose: 1, hard: 5, weigh: 14 };                                     // 同一种提醒，几天内不重复说
+  // 交给大模型的材料。names：小名换成什么；label：几个宝宝一起问时，这一份是谁的
+  G.brief = function (logs, home, a, b, today, names, label) {
+    var p = G.prev(a, b), s = G.stats(logs, home, a, b, today), w = G.stats(logs, home, p[0], p[1], today), ag = G.age(home, today), row = function (l) { return l.map(function (x) { return x[0] + '：' + x[1]; }).join('\n'); }, me = label || '宝宝', J = function (l, c) { return l.filter(Boolean).join(c); };
+    var lines = G.lines(s, w), grow = G.growLines(logs, home), day = s.days.slice(-31).map(function (x) {
+      return md(x.d) + '：' + (!x.n ? '没有记录' : J([x.ml || x.nurse ? '奶 ' + (x.ml ? x.ml + ' 毫升' : '') + (x.nurse ? ' 亲喂 ' + x.nurse + ' 分钟' : '') + ' ' + x.milk.length + ' 次' : '没记奶', x.food.length ? '辅食 ' + x.food.map(function (t) { return t.name + (t.form ? '（' + t.form + '）' : '') + (t.ml ? ' 约 ' + t.ml + ' 毫升' : ''); }).join('；') : '', x.poop.length ? '大便 ' + x.poop.map(function (q) { return J([q.form, q.color, q.note], ' ') || '没记性状'; }).join('；') : '', x.out ? '户外 ' + x.out + ' 分钟' : '', x.sups.join('、'), x.note.length ? '其他 ' + x.note.map(function (t) { return t.name; }).join('；') : ''], '，'));
+    });
+    var text = (label ? '━━ ' + label + ' ━━\n' : '') + '今天是 ' + today + '。' + (ag.m >= 0 ? me + (ag.fixed ? '按预产期矫正后' : '') + ' ' + G.ageText(ag.m) + '。' : '没填生日，不知道月龄。') + '\n\n【' + md(a) + (a === b ? '' : '到' + md(b)) + '的合计】\n' + row(lines) + '\n\n【生长】（第几位，是把 100 个同龄同性别孩子从小到大排）\n' + (grow.length ? row(grow) : home.birth && home.sex ? '还没量过体重身高' : '没填生日或性别，算不出曲线位置') + '\n\n【每天】\n' + day.join('\n');
+    Object.keys(names || {}).sort(function (x, y) { return y.length - x.length; }).forEach(function (n) { text = text.split(n).join(names[n]); });
+    return { text: text, lines: lines, grow: grow, rec: s.rec };
+  };
   if (typeof module !== 'undefined' && module.exports && !root) module.exports = G; else root.Grow = G;
 })(typeof window !== 'undefined' ? window : null);

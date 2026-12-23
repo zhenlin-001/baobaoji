@@ -23,7 +23,7 @@ android {
         minSdk 26
         targetSdk 34
         versionCode code
-        versionName "1.1.${code}"
+        versionName "2.0.${code}"
     }
     signingConfigs {
         release {

@@ -37,8 +37,21 @@ def call(base, method, path, body=None, token="", raw=None, ctype=None):
         with urllib.request.urlopen(r, timeout=60) as x: return x.status, json.loads(x.read() or b"null")
     except urllib.error.HTTPError as x:
         t = x.read(); return x.code, json.loads(t) if t[:1] in b"{[" else {"raw": t}
-def setup(base, mock, who="lin", pw="password1"):
-    assert call(base, "POST", "/api/bb/register", {"code": "abc123", "email": who + "@bb.local", "password": pw, "name": who})[0] == 200
-    t = call(base, "POST", "/api/collections/users/auth-with-password", {"identity": who + "@bb.local", "password": pw})[1]["token"]
-    if mock: assert call(base, "POST", "/api/bb/models", {"slot": "text", "url": mock + "/chat", "model": "m", "extra": "{}", "key": "sk-12345678", "both": False}, t)[0] == 200 and call(base, "POST", "/api/bb/models", {"slot": "voice", "url": mock + "/asr", "key": "sk-12345678"}, t)[0] == 200 and call(base, "POST", "/api/bb/models", {"slot": "image", "url": mock + "/chat", "model": "m", "extra": "{}", "key": ""}, t)[0] == 200
-    return t
+import safe as F
+class Phone:
+    """一个登录了的家里人。join 是家庭码就加入，不是就用开通码新建一家。"""
+    def __init__(self, base, who, nick, code="abc123", pw="correct-horse", join=None, home=None):
+        self.B, self.mail, self.nick, self.pw = base, who + "@bb.local", nick, pw; auth, k = F.passw(pw, self.mail); b = {"email": self.mail, "password": auth}
+        if join: j, jk = F.joinc(join); r = call(base, "POST", "/api/bb/join", {"id": j}); assert r[0] == 200, r; self.key = F.opn(jk, F.un(r[1]["box"]), "join"); b["join"] = j
+        else: self.key = os.urandom(32); self.join = "".join(__import__("random").choices("23456789ABCDEFGHJKMNPQRSTUVWXYZ", k=12)); self.rec = "".join(__import__("random").choices("23456789ABCDEFGHJKMNPQRSTUVWXYZ", k=20)); b.update(code=code, keys=F.keys(self.key, self.join, self.rec), home=F.put(self.key, home or {}, "home"))
+        r = call(base, "POST", "/api/bb/register", {**b, "nick": F.put(self.key, nick, "nick"), "box": F.b64(F.lock(k, self.key, "pass"))}); assert r[0] == 200, r; self.login()
+    def login(self):
+        time.sleep(3.2); r = call(self.B, "POST", "/api/collections/users/auth-with-password", {"identity": self.mail, "password": F.passw(self.pw, self.mail)[0]}); assert r[0] == 200, r; self.t = r[1]["token"]; self.id = r[1]["record"]["id"]; return r[1]
+    def go(self, method, path, body=None, **k): return call(self.B, method, "/api/bb/" + path, body, self.t, **k)
+    def row(self, t): t = dict(t); i, cu, gone = t.pop("id"), t.pop("cu", 100), t.pop("deleted", False); return {"id": i, "cu": cu, "gone": gone, "pic": "" if gone else t.get("pic", ""), "data": "" if gone else F.put(self.key, t, "row:" + i)}
+    def sync(self, *l, since="", rings="", ring=()):
+        r = self.go("POST", "s", {"since": since, "rings": rings, "push": [self.row(t) for t in l], "ring": [{"k": F.mix(self.key, x["key"]), "data": F.put(self.key, x, "ring:" + F.mix(self.key, x["key"]))} for x in ring]}); assert r[0] == 200, r; r = r[1]
+        r["logs"] = [{"id": x["id"], "cu": x["cu"], "deleted": x["gone"], **({} if x["gone"] else F.get(self.key, x["data"], "row:" + x["id"]))} for x in r["rows"]]; r["bells"] = [{**F.get(self.key, x["data"], "ring:" + x["k"]), "at": x["at"]} for x in r["rings"]]; return r
+    def shot(self, i, jpg): return self.go("POST", "shot/" + i, raw=F.lock(self.key, jpg, "pic:" + i), ctype="application/octet-stream")
+def models(p, mock):
+    for b in ({"slot": "text", "url": mock + "/chat", "model": "m", "extra": "{}", "key": "sk-12345678", "both": False}, {"slot": "voice", "url": mock + "/asr", "key": "sk-12345678"}, {"slot": "image", "url": mock + "/chat", "model": "v", "extra": "{}", "key": ""}): assert p.go("POST", "models", b)[0] == 200

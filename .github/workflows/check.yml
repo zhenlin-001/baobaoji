@@ -20,7 +20,7 @@ jobs:
           cd android && gradle --no-daemon :app:assembleRelease -PbbBase=https://example.com -PbbSpare=https://example.org -PbbCode=1
           unzip -l app/build/outputs/apk/release/app-release.apk | grep assets/web
           gradle --no-daemon :app:assembleDebug -PbbBase=http://10.0.2.2:8291 -PbbCode=1
-          curl -fsSL -o /tmp/pb.zip https://github.com/pocketbase/pocketbase/releases/download/v0.40.6/pocketbase_0.40.6_linux_amd64.zip && unzip -q /tmp/pb.zip pocketbase -d /tmp && pip install -q websocket-client && echo "PB=/tmp/pocketbase" >> "$GITHUB_ENV"
+          curl -fsSL -o /tmp/pb.zip https://github.com/pocketbase/pocketbase/releases/download/v0.40.6/pocketbase_0.40.6_linux_amd64.zip && unzip -q /tmp/pb.zip pocketbase -d /tmp && pip install -q websocket-client cryptography && echo "PB=/tmp/pocketbase" >> "$GITHUB_ENV"
       - run: echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules && sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - name: 在模拟手机上试打开
         uses: reactivecircus/android-emulator-runner@v2

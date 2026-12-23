@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="say">直接说一句</string>
-    <color name="paper">#FBF9F5</color>
+    <color name="paper">#F7F4EF</color>
     <color name="honeysoft">#FBE7D3</color>
     <color name="honey">#ECA876</color>
     <style name="App" parent="@android:style/Theme.Material.Light.NoActionBar">

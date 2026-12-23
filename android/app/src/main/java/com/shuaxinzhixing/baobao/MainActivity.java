@@ -1,10 +1,13 @@
 package com.shuaxinzhixing.baobao;
 
 import android.Manifest;
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.NotificationManager;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
+import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -14,6 +17,7 @@ import android.print.PrintAttributes;
 import android.print.PrintManager;
 import android.provider.MediaStore;
 import android.provider.Settings;
+import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
@@ -53,8 +57,25 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG);
         web = new WebView(this);
-        web.setBackgroundColor(0xFFFBF9F5);
+        web.setBackgroundColor(0xFFF7F4EF);
         setContentView(web);
+        setup(web, this);
+        web.setWebViewClient(new Pages(this) {
+            @Override
+            public void onPageFinished(WebView v, String url) {
+                ready = true;
+                tell();
+            }
+        });
+        web.setWebChromeClient(new Chrome());
+        web.addJavascriptInterface(new Bridge(), "BBA");  // 只会加载安装包里的页面，外面的网址一律打不开
+        if (b == null) take(getIntent());
+        web.loadUrl(HOME);
+    }
+
+    /** 界面和后台那个看不见的网页，用同一套设置。 */
+    @SuppressLint("SetJavaScriptEnabled")
+    static void setup(WebView web, Context c) {
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -63,11 +84,7 @@ public class MainActivity extends Activity {
         s.setMediaPlaybackRequiresUserGesture(false);   // 长按图标进来要能直接录音
         s.setTextZoom(100);
         if (BuildConfig.DEBUG) s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);     // 只有测试包连本机的明文服务器
-        web.setWebViewClient(new Pages());
-        web.setWebChromeClient(new Chrome());
-        web.addJavascriptInterface(new Bridge(), "BBA");  // 只会加载安装包里的页面，外面的网址一律打不开
-        if (b == null) take(getIntent());
-        web.loadUrl(HOME);
+        web.setWebViewClient(new Pages(c));
     }
 
     @Override
@@ -117,11 +134,44 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> getSystemService(PrintManager.class).print(name, web.createPrintDocumentAdapter(name), new PrintAttributes.Builder().setMediaSize(PrintAttributes.MediaSize.ISO_A4).build()));
         }
 
-        /** 页面交来令牌和看到哪一条，后台取提醒用。 */
+        /** 登录了是 on，退出是空的：要不要定时醒来看提醒。 */
         @JavascriptInterface
-        public void watch(String json) {
-            Watch.save(MainActivity.this, json);
-            if (!json.equals("{}")) runOnUiThread(() -> askNote(false));
+        public void watch(String s) {
+            Watch.save(MainActivity.this, s);
+            if (s.equals("on")) runOnUiThread(() -> askNote(false));
+        }
+
+        /** 界面在后台时新到的提醒，直接弹。 */
+        @JavascriptInterface
+        public void ring(String json) {
+            Watch.ring(MainActivity.this, json);
+        }
+
+        /** 在软件里看过了，通知栏里的就收掉。 */
+        @JavascriptInterface
+        public void clear() {
+            getSystemService(NotificationManager.class).cancelAll();
+        }
+
+        /** 照片存进系统相册。安卓 10 以下要另外要权限，不做，提示去电脑上存。 */
+        @JavascriptInterface
+        public boolean savePic(String b64, String name) {
+            if (Build.VERSION.SDK_INT < 29) return false;
+            ContentValues v = new ContentValues();
+            v.put(MediaStore.Images.Media.DISPLAY_NAME, name);
+            v.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+            v.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/宝宝记");
+            Uri u = null;
+            try {
+                u = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+                try (OutputStream out = getContentResolver().openOutputStream(u)) {
+                    out.write(Base64.decode(b64, Base64.DEFAULT));
+                }
+                return true;
+            } catch (IOException | RuntimeException e) {
+                if (u != null) getContentResolver().delete(u, null, null);
+                return false;
+            }
         }
 
         @JavascriptInterface
@@ -167,7 +217,13 @@ public class MainActivity extends Activity {
         }
     }
 
-    private class Pages extends WebViewClient {
+    private static class Pages extends WebViewClient {
+        private final Context c;
+
+        Pages(Context c) {
+            this.c = c;
+        }
+
         @Override
         public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
             return !HOST.equals(r.getUrl().getHost());
@@ -181,20 +237,14 @@ public class MainActivity extends Activity {
             try {
                 if (p.contains("..")) return none();
                 if (p.equals("/shot.jpg")) {
-                    InputStream in = new FileInputStream(FileShare.shot(MainActivity.this));
-                    FileShare.shot(MainActivity.this).delete();       // 交出去就删，手机里不留
+                    InputStream in = new FileInputStream(FileShare.shot(c));
+                    FileShare.shot(c).delete();       // 交出去就删，手机里不留
                     return ok("image/jpeg", in);
                 }
-                return ok(mime(p), getAssets().open("web" + (p.equals("/") ? "/index.html" : p)));
+                return ok(mime(p), c.getAssets().open("web" + (p.equals("/") ? "/index.html" : p)));
             } catch (IOException | RuntimeException e) {
                 return none();
             }
-        }
-
-        @Override
-        public void onPageFinished(WebView v, String url) {
-            ready = true;
-            tell();
         }
     }
 
