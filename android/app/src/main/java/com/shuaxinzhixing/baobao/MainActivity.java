@@ -2,10 +2,18 @@ package com.shuaxinzhixing.baobao;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.NotificationManager;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.print.PrintAttributes;
+import android.print.PrintManager;
+import android.provider.MediaStore;
+import android.provider.Settings;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
@@ -17,6 +25,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 import java.io.ByteArrayInputStream;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -28,10 +37,10 @@ import java.security.MessageDigest;
 import java.util.HashMap;
 import java.util.Map;
 
-/** 外壳：界面都在安装包里，打开就能用；这里管录音权限、更新和返回键。 */
+/** 外壳：界面都在安装包里，打开就能用；这里管录音、拍照、通知、打印、更新和返回键。 */
 public class MainActivity extends Activity {
     static final String HOST = "appassets.androidplatform.net", HOME = "https://" + HOST + "/index.html";
-    static final int ASK_MIC = 1, PICK = 2;
+    static final int ASK_MIC = 1, PICK = 2, SHOOT = 3, ASK_NOTE = 4;
     private WebView web;
     private boolean ready;
     private PermissionRequest micAsk;
@@ -42,6 +51,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG);
         web = new WebView(this);
         web.setBackgroundColor(0xFFFBF9F5);
         setContentView(web);
@@ -52,6 +62,7 @@ public class MainActivity extends Activity {
         s.setAllowContentAccess(false);
         s.setMediaPlaybackRequiresUserGesture(false);   // 长按图标进来要能直接录音
         s.setTextZoom(100);
+        if (BuildConfig.DEBUG) s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);     // 只有测试包连本机的明文服务器
         web.setWebViewClient(new Pages());
         web.setWebChromeClient(new Chrome());
         web.addJavascriptInterface(new Bridge(), "BBA");  // 只会加载安装包里的页面，外面的网址一律打不开
@@ -69,13 +80,15 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (ready) web.evaluateJavascript("window.bbReady&&bbApp.resumed()", null);
+        if (ready) web.evaluateJavascript("window.bbReady&&(bbApp.resumed(),bbApp.redraw())", null);
     }
 
     private void take(Intent i) {
         if (i == null || i.getAction() == null) return;
         if ("com.shuaxinzhixing.baobao.SAY".equals(i.getAction())) {
             pending = "rec()";
+        } else if ("com.shuaxinzhixing.baobao.BELLS".equals(i.getAction())) {
+            pending = "bells()";
         }
     }
 
@@ -93,6 +106,65 @@ public class MainActivity extends Activity {
         public void update(String url, String hash) {
             MainActivity.this.update(url, hash);
         }
+
+        @JavascriptInterface
+        public void camera() {
+            runOnUiThread(MainActivity.this::camera);
+        }
+
+        @JavascriptInterface
+        public void print(String name) {
+            runOnUiThread(() -> getSystemService(PrintManager.class).print(name, web.createPrintDocumentAdapter(name), new PrintAttributes.Builder().setMediaSize(PrintAttributes.MediaSize.ISO_A4).build()));
+        }
+
+        /** 页面交来令牌和看到哪一条，后台取提醒用。 */
+        @JavascriptInterface
+        public void watch(String json) {
+            Watch.save(MainActivity.this, json);
+            if (!json.equals("{}")) runOnUiThread(() -> askNote(false));
+        }
+
+        @JavascriptInterface
+        public String state() {
+            return "{\"notify\":" + getSystemService(NotificationManager.class).areNotificationsEnabled() + "}";
+        }
+
+        @JavascriptInterface
+        public void ask(String what) {
+            runOnUiThread(() -> {
+                if ("notify".equals(what)) askNote(true);
+                else settings(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            });
+        }
+    }
+
+    /** 登录后问一次要不要通知；在“我的”里点，就再问，问不了就打开系统设置。 */
+    private void askNote(boolean tapped) {
+        boolean on = getSystemService(NotificationManager.class).areNotificationsEnabled(), asked = getPreferences(MODE_PRIVATE).getBoolean("asked", false);
+        if (on && !tapped || !tapped && asked) return;
+        getPreferences(MODE_PRIVATE).edit().putBoolean("asked", true).apply();
+        if (!on && Build.VERSION.SDK_INT >= 33 && (!asked || shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))) requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, ASK_NOTE);
+        else if (tapped) settings(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+    }
+
+    private void settings(String page) {
+        try {
+            startActivity(new Intent(page).setData(page.equals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS) ? Uri.fromParts("package", getPackageName(), null) : null).putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "请到手机设置里找“宝宝记”", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** 直接打开系统相机，照片写到自己的临时文件，不放进相册。 */
+    private void camera() {
+        FileShare.shot(this).delete();
+        Intent i = new Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, FileShare.SHOT).addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        i.setClipData(ClipData.newRawUri("", FileShare.SHOT));
+        try {
+            startActivityForResult(i, SHOOT);
+        } catch (RuntimeException e) {
+            Toast.makeText(this, "相机打不开，从相册选一张吧", Toast.LENGTH_LONG).show();
+        }
     }
 
     private class Pages extends WebViewClient {
@@ -108,6 +180,11 @@ public class MainActivity extends Activity {
             String p = u.getPath() == null ? "" : u.getPath();
             try {
                 if (p.contains("..")) return none();
+                if (p.equals("/shot.jpg")) {
+                    InputStream in = new FileInputStream(FileShare.shot(MainActivity.this));
+                    FileShare.shot(MainActivity.this).delete();       // 交出去就删，手机里不留
+                    return ok("image/jpeg", in);
+                }
                 return ok(mime(p), getAssets().open("web" + (p.equals("/") ? "/index.html" : p)));
             } catch (IOException | RuntimeException e) {
                 return none();
@@ -124,7 +201,7 @@ public class MainActivity extends Activity {
     private static WebResourceResponse ok(String mime, InputStream in) {
         Map<String, String> h = new HashMap<>();
         h.put("Cache-Control", "no-store");
-        h.put("Content-Security-Policy", "default-src 'self'; connect-src 'self' https:; img-src 'self' https: blob: data:; style-src 'self' 'unsafe-inline'; base-uri 'none'");
+        h.put("Content-Security-Policy", "default-src 'self'; connect-src 'self' https:" + (BuildConfig.DEBUG ? " http://10.0.2.2:*" : "") + "; img-src 'self' https: blob: data:; worker-src 'none'; object-src 'none'; style-src 'self' 'unsafe-inline'; base-uri 'none'");
         return new WebResourceResponse(mime, mime.startsWith("text/") || mime.endsWith("javascript") || mime.endsWith("json") ? "utf-8" : null, 200, "OK", h, in);
     }
 
@@ -172,6 +249,7 @@ public class MainActivity extends Activity {
 
     @Override
     public void onRequestPermissionsResult(int code, String[] names, int[] got) {
+        if (code == ASK_NOTE) web.evaluateJavascript("window.bbReady&&bbApp.redraw()", null);
         if (code != ASK_MIC || micAsk == null) return;
         if (got.length > 0 && got[0] == PackageManager.PERMISSION_GRANTED) micAsk.grant(new String[] {PermissionRequest.RESOURCE_AUDIO_CAPTURE});
         else micAsk.deny();
@@ -223,6 +301,15 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int code, int result, Intent d) {
+        if (code == SHOOT) {
+            if (result == RESULT_OK && FileShare.shot(this).length() > 0) {
+                pending = "shot('/shot.jpg?" + System.currentTimeMillis() + "')";
+                tell();
+            } else if (result == RESULT_OK) {
+                Toast.makeText(this, "照片没取到，再拍一次", Toast.LENGTH_LONG).show();
+            }
+            return;
+        }
         if (code != PICK || picking == null) return;
         Uri u = result == RESULT_OK && d != null ? d.getData() : null;
         picking.onReceiveValue(u == null ? null : new Uri[] {u});

@@ -2,7 +2,8 @@ plugins { id 'com.android.application' }
 
 // 打包时把网页文件放进安装包，并写入服务器地址：-PbbBase=https://...
 def base = (project.findProperty('bbBase') ?: '').toString().replaceAll('/+$', '')
-if (base && !(base ==~ /https:\/\/[A-Za-z0-9.:-]+/)) throw new GradleException('bbBase 要写成 https://域名')
+def trial = base ==~ /http:\/\/10\.0\.2\.2:\d+/        // 只给模拟手机上的测试包用，正式包连不了明文地址
+if (base && !trial && !(base ==~ /https:\/\/[A-Za-z0-9.:-]+/)) throw new GradleException('bbBase 要写成 https://域名')
 def spare = (project.findProperty('bbSpare') ?: '').toString().replaceAll('/+$', '')
 if (spare && !(spare ==~ /https:\/\/[A-Za-z0-9.:-]+/)) throw new GradleException('bbSpare 要写成 https://域名')
 def code = (project.findProperty('bbCode') ?: '1') as Integer
@@ -22,7 +23,7 @@ android {
         minSdk 26
         targetSdk 34
         versionCode code
-        versionName "1.0.${code}"
+        versionName "1.1.${code}"
     }
     signingConfigs {
         release {
@@ -34,9 +35,11 @@ android {
             }
         }
     }
+    buildFeatures { buildConfig true }
     buildTypes { release { minifyEnabled false; if (System.getenv('BB_KEYSTORE')) signingConfig signingConfigs.release } }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     sourceSets.main.assets.srcDir webOut
     lint { abortOnError false; checkReleaseBuilds false }
 }
+gradle.taskGraph.whenReady { g -> if (trial && g.hasTask(':app:assembleRelease')) throw new GradleException('测试地址不能打进正式包') }
 tasks.named('preBuild') { dependsOn copyWeb }

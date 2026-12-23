@@ -27,6 +27,6 @@ try:
     ok(call(B, "POST", "/api/bb/member", {"id": uid, "do": "password", "password": "newpass99"}, a)[0] == 200 and call(B, "GET", "/api/bb/me", token=b)[0] == 401); time.sleep(3); b = call(B, "POST", "/api/collections/users/auth-with-password", {"identity": "ayi@bb.local", "password": "newpass99"})[1]["token"]; ok(call(B, "GET", "/api/bb/me", token=b)[0] == 200)
     ok(call(B, "POST", "/api/bb/member", {"id": aid, "do": "remove"}, a)[0] == 400); ok(call(B, "POST", "/api/bb/member", {"id": uid, "do": "remove"}, a)[0] == 200); ok(call(B, "GET", "/api/bb/me", token=b)[0] == 401 and sync(b)[0] == 401, "移除后立刻看不到"); ok([x["who"] for x in sync(a)[1]["logs"]] == ["ayi"], "记过的还在")
     v = call(B, "POST", "/api/bb/invite", {}, a)[1]["invite"]; ok(len(v) == 8 and call(B, "POST", "/api/bb/register", {"code": "abc123", "email": "q@bb.local", "password": "password1", "name": "q"})[0] == 403); ok(call(B, "POST", "/api/bb/register", {"code": v, "email": "q@bb.local", "password": "password1", "name": "q"})[0] == 200)
-    ok(b"sk-12345678" not in b"".join(open(data + "/pb_data/" + x, "rb").read() for x in os.listdir(data + "/pb_data") if x.startswith("data.db"))); ok(len(call(B, "POST", "/api/bb/check", {}, a)[1]["list"]) == 8)
+    ok(b"sk-12345678" not in b"".join(open(data + "/pb_data/" + x, "rb").read() for x in os.listdir(data + "/pb_data") if x.startswith("data.db"))); ok(len(call(B, "POST", "/api/bb/check", {}, a)[1]["list"]) == 10)
 finally: p.kill()
 print(f"接口：{n} 项通过")
