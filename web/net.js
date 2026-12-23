@@ -74,8 +74,9 @@
   const box = async (mode, f) => { const d = await db(); return new Promise((ok, no) => { const t = d.transaction('out', mode), q = f(t.objectStore('out')); t.oncomplete = () => ok(q && q.result); t.onerror = t.onabort = () => no(t.error); }); };
   const url = (id, b) => { if (!seen.has(id)) seen.set(id, URL.createObjectURL(b)); if (seen.size > 60) { const [k, u] = seen.entries().next().value; URL.revokeObjectURL(u); seen.delete(k); } return seen.get(id); };
   P.shrink = async file => {
-    let img; try { img = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch { throw new Error('这张照片打不开，换一张试试'); }
-    const k = Math.min(1, 1600 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); img.close && img.close();
+    const img = new Image(), src = URL.createObjectURL(file);                    // 用图片元素读：旧手机也认，横竖方向会自动摆正
+    try { await new Promise((ok, no) => { img.onload = ok; img.onerror = no; img.src = src; }); } catch { URL.revokeObjectURL(src); throw new Error('这张照片打不开，换一张试试'); }
+    const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(src);
     return new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('这张照片打不开，换一张试试')), 'image/jpeg', .82));
   };
   P.add = async file => { const blob = await P.shrink(file), id = N.id(); url(id, blob); await box('readwrite', s => s.put({ id, blob, day: N.today(), uid: N.me.id })); return id; };
