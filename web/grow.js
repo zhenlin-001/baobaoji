@@ -73,6 +73,12 @@
   var SEA = /鱼|虾|蟹|贝|蛤|蚝|鱿|蛏|海鲜|鳕/, NUT = /坚果|花生|核桃|腰果|杏仁|松子|开心果|榛|巴旦木|瓜子/, WIDE = [[/海鲜|水产|海产/, SEA], [/^鱼/, /鱼|鳕/], [/虾/, /虾/], [/蛋/, /蛋/], [/奶|乳/, /奶(?!白菜)|酪|芝士|黄油/], [/坚果/, NUT], [/大豆|黄豆|豆制品|豆类/, /豆腐|豆浆|豆干|腐竹|黄豆|黑豆|毛豆|豆皮/], [/小麦|麸质|面粉/, /面|馒头|包子|饺|馄饨|云吞|意粉|麦|吐司|松饼|饼/], [/青菜|绿叶菜|叶菜/, /青菜|菠菜|白菜|油菜|油麦菜|上海青|菜心|生菜|苋菜|空心菜|芥蓝|茼蒿|豆苗|娃娃菜|西兰花|西蓝花/], [/^肉类?$/, /肉|排骨|牛|猪|鸡(?!蛋)|鸭|羊|肝|里脊/], [/水果/, /果|梨|桃|香蕉|橙|莓|葡萄|芒|木瓜|柚|西梅|瓜(?!$^)/]], bare = function (s) { return String(s || '').replace(/^(新鲜|去刺|去骨|真|熟|嫩|冷冻|无刺)+/, ''); };
   G.isFood = function (f, w) { f = bare(f); w = bare(w); if (!f || !w) return false; if (f.indexOf(w) >= 0 || f.length > 1 && w.indexOf(f) >= 0) return true; for (var i = 0; i < WIDE.length; i++) if (WIDE[i][0].test(w)) return WIDE[i][1].test(f); return false; };
   G.avoids = function (s) { return String(s || '').replace(/过敏|不能吃|不要吃|不吃|忌口|没有|无/g, '').split(/[，,、;；。和跟\s]+/).filter(function (x) { return x && x.length < 13; }).slice(0, 20); };
+  // 从话里认出“鳕鱼两顿、三顿排骨、蛋黄四个”。带“每天、再加、多”的说不准，交给模型
+  var NZ = '零一二三四五六七八九十', nq = function (s) { return /\d/.test(s) ? +s : s === '两' || s === '俩' ? 2 : s.length === 2 && s[0] === '十' ? 10 + NZ.indexOf(s[1]) : NZ.indexOf(s); }, NQ = '(\\d+|十[一二三四五六七八九]?|[一两二俩三四五六七八九])\\s*(顿|次|个|回)', HZ = '([\\u4e00-\\u9fa5]{1,8}?)', LEAD = '(这周|本周|下周|一周|宝宝|给他|给她|给宝宝|我|想|要|让|吃|来|做|安排|放|用|的|和|跟|还有|再|菜谱)';
+  G.wantsIn = function (s, av) {
+    var o = [], put = function (n, q, u) { n = n.replace(new RegExp('^' + LEAD + '+'), '').replace(/(要|想|吃|来|做|安排|放|改成|改为|换成|变成|只要|就|各|共|一共|的)+$/, '').replace(/^[银真](?=鳕鱼)/, ''); if (n.length < 1 || n.length > 6 || !(q > 0 && q <= 35) || !G.groups(n).length && !/青菜|叶菜/.test(n) || (av || []).some(function (a) { return G.isFood(n, a); })) return; o = o.filter(function (w) { return w.n !== n; }); o.push({ n: n, q: q, u: u === '个' ? '个' : '顿' }); };
+    String(s || '').split(/[，,。；;、！!\n]+/).forEach(function (c) { if (/每天|天天|一天|每日|隔|再加|多加|多一|少一|多两|少两|不要|别|去掉|删/.test(c)) return; var m, r = new RegExp(HZ + '\\s*' + NQ, 'g'); if (m = c.match(new RegExp('^' + LEAD + '*' + NQ + '\\s*([\\u4e00-\\u9fa5]{1,8})$'))) { put(m[4], nq(m[2]), m[3]); return; } while (m = r.exec(c)) { put(m[1], nq(m[2]), m[3]); } }); return o;
+  };
   // 这一顿能不能给：返回原因，空就是可以
   G.mealBad = function (x, m, av) {
     var ns = [x.name].concat(x.foods.map(function (f) { return f.n; })), s = ns.join('、'), all = s + '。' + (x.how || ''), h, dry = all.replace(/(不|别|无|没)(再)?(加|放|用)?(任何)?(食)?(盐|糖|蜂蜜|酱油|调料|味精)([和、或]?(盐|糖|蜂蜜|酱油))*/g, '');
