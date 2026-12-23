@@ -44,9 +44,9 @@ routerAdd("POST", "/api/bb/self", (e) => {
 }, $apis.requireAuth("users"));
 routerAdd("GET", "/api/bb/me", (e) => {
   const L = require(`${__hooks}/lib.js`), f = L.fam(e), owner = L.owns(e, f), ops = L.isAdmin(e), pics = L.bytes(f.id);
-  const members = $app.findRecordsByFilter("users", "fam = {:f}", "created", 0, 0, { f: f.id }).map((u) => Object.assign({ id: u.id, nick: u.getString("nick"), name: u.getString("name"), owner: u.id === f.getString("owner") }, owner ? { acc: u.getString("email").replace(/@bb\.local$/, "") } : {}));
+  const members = $app.findRecordsByFilter("users", "fam = {:f}", "created", 0, 0, { f: f.id }).map((u) => Object.assign({ id: u.id, nick: u.getString("nick"), name: u.getString("name"), owner: u.id === f.getString("owner") }, owner ? { acc: u.getString("email").replace(/@bb\.local$/, ""), diary: u.getBool("diary") } : {}));
   const due = pics.n ? $app.countRecords("shots", $dbx.exp("fam = {:f} AND created < {:t}", { f: f.id, t: L.stamp(Date.now() - (L.KEEP - 30) * 864e5) })) : 0;
-  return e.json(200, { ok: true, fam: f.id, ready: L.ready(), owner, ops, members, home: f.getString("home"), rev: f.getInt("rev"), keyed: !!f.getString("joinId"), pics: { n: pics.n, bytes: pics.b, max: L.QUOTA, due }, codes: owner ? { join: f.getString("joinCode"), rec: f.getString("recCode") } : {}, old: owner && L.get("oldfam", "") === f.id });
+  return e.json(200, { ok: true, fam: f.id, ready: L.ready(), owner, ops, members, home: f.getString("home"), rev: f.getInt("rev"), keyed: !!f.getString("joinId"), pics: { n: pics.n, bytes: pics.b, max: L.QUOTA, due }, diary: L.writes(e, f), dfam: owner && f.getBool("diary"), codes: owner ? { join: f.getString("joinCode"), rec: f.getString("recCode") } : {}, old: owner && L.get("oldfam", "") === f.id });
 }, $apis.requireAuth("users"));
 
 // ---------- 记录 ----------
@@ -56,7 +56,7 @@ routerAdd("POST", "/api/bb/s", (e) => {
   ring.forEach((x) => { const k = L.sealed(x && x.k, 60, true); try { $app.findFirstRecordByFilter("rings", "fam = {:f} && k = {:k}", { f: f.id, k }); } catch (_) { const r = new Record($app.findCollectionByNameOrId("rings")); r.set("fam", f.id); r.set("k", k); r.set("data", L.sealed(x.data, 60000, true)); $app.save(r); } });        // 同一件事，家里几台手机都算出来，只留第一份
   const d = L.today(); if (f.getString("seen") !== d) $app.nonconcurrentDB().newQuery("UPDATE fams SET seen={:d} WHERE id={:f}").bind({ d, f: f.id }).execute();
   const rows = $app.findRecordsByFilter("rows", "fam = {:f} && " + (since ? "updated >= {:s}" : "gone = false"), "updated", 0, 0, { f: f.id, s: since }), rs = $app.findRecordsByFilter("rings", "fam = {:f}" + (b.rings ? " && created > {:s}" : ""), "-created", 80, 0, { f: f.id, s: L.str(b.rings, 30) });
-  return e.json(200, { ok: true, rev: f.getInt("rev"), rings: rs.map(L.ring), rows: rows.map(L.row), at: rows.length ? rows[rows.length - 1].getString("updated") : since || new DateTime().string() });
+  return e.json(200, { ok: true, rev: f.getInt("rev"), dn: L.dn(f.id, e.auth.id), rings: rs.map(L.ring), rows: rows.map(L.row), at: rows.length ? rows[rows.length - 1].getString("updated") : since || new DateTime().string() });
 }, $apis.requireAuth("users"), $apis.bodyLimit(20 << 20));
 // 谁来算今天的提醒、谁来写这周的小结：先到先得，免得几台手机重复做。占了 5 分钟没做完，别人可以接手
 routerAdd("POST", "/api/bb/mark", (e) => {
@@ -67,7 +67,7 @@ routerAdd("POST", "/api/bb/mark", (e) => {
   if (!r) { r = new Record($app.findCollectionByNameOrId("marks")); r.set("fam", f.id); r.set("k", k); } r.set("by", e.auth.id); r.set("at", now); r.set("n", r.getInt("n") + 1);
   try { $app.save(r); } catch (_) { return e.json(200, { mine: false, done: false }); } return e.json(200, { mine: true, n: r.getInt("n") });
 }, $apis.requireAuth("users"));
-["/api/bb/sync", "/api/bb/bells", "/api/bb/home"].forEach((p) => routerAdd("POST", p, (e) => { throw new ApiError(410, "宝宝记升级了，请更新到新版"); }));
+["/api/bb/sync", "/api/bb/bells", "/api/bb/home", "/api/bb/pic"].forEach((p) => routerAdd("POST", p, (e) => { throw new ApiError(410, "宝宝记升级了，请更新到新版"); }));
 
 // ---------- 照片：收到的是密文 ----------
 routerAdd("POST", "/api/bb/shot/{id}", (e) => {
@@ -98,13 +98,34 @@ routerAdd("POST", "/api/bb/say", (e) => {
 }, $apis.requireAuth("users"), $apis.bodyLimit(12 << 20));
 routerAdd("POST", "/api/bb/look", (e) => {
   const L = require(`${__hooks}/lib.js`), bytes = toBytes(e.request.body, 2 << 20), m = L.models(); L.pace(e, "look", 30); if (bytes.length < 200 || bytes[0] !== 0xff || bytes[1] !== 0xd8) L.fail(400, "只收 JPG 照片"); if (!m.image.key) return e.json(200, { see: null }); L.use(e);
-  try { return e.json(200, { see: L.look(m.image, L.b64(bytes)) }); } catch (x) { return e.json(200, { see: null, why: L.str(x.message || x, 100) }); }
+  try { return e.json(200, { see: L.look(m.image, L.b64(bytes), e.request.url.query().get("v") === "2") }); } catch (x) { return e.json(200, { see: null, why: L.str(x.message || x, 100) }); }
 }, $apis.requireAuth("users"), $apis.bodyLimit(2 << 20));
 // 数字由手机算好写在 text 里，这里只负责拿去问
 routerAdd("POST", "/api/bb/ask", (e) => {
   const L = require(`${__hooks}/lib.js`), b = e.requestInfo().body, q = L.str(b.q, 300), text = L.str(b.text, 40000), conf = L.models().text; L.pace(e, "ask", 8); if (!q || !text) L.fail(400, "没有内容"); if (!conf.key) return e.json(200, { text: "", why: "还没开通 AI，先看下面的数" }); L.use(e);
   const r = L.talk(conf, text, q, (Array.isArray(b.hist) ? b.hist : []).filter((h) => h && h.q && h.a)); return e.json(200, { text: r.text, odd: r.odd });
 }, $apis.requireAuth("users"), $apis.bodyLimit(1 << 20));
+
+// ---------- 日记 ----------
+routerAdd("POST", "/api/bb/d", (e) => {
+  const L = require(`${__hooks}/lib.js`), f = L.fam(e), me = e.auth.id, b = e.requestInfo().body, since = L.str(b.since, 30), push = Array.isArray(b.push) ? b.push.slice(0, 200) : [], may = L.writes(e, f);
+  if (push.length) $app.runInTransaction((tx) => { push.forEach((t) => L.dput(tx, f, me, may, t)); });
+  const l = L.dlist(f.id, me, since), all = since ? L.dlist(f.id, me, "") : l; return e.json(200, { rows: l.map((r) => L.drow(r, me)), ids: all.filter((r) => !r.getBool("gone")).map((r) => r.id), at: l.length ? l[l.length - 1].getString("updated") : since, dn: L.dn(f.id, me) });
+}, $apis.requireAuth("users"), $apis.bodyLimit(8 << 20));
+routerAdd("POST", "/api/bb/voice/{id}", (e) => {
+  const L = require(`${__hooks}/lib.js`), f = L.needWrite(e), id = e.request.pathValue("id"), bytes = toBytes(e.request.body, 4 << 20), d = L.mine(e, f.id, "diary", id); if (!d || d.getString("by") !== e.auth.id || d.getBool("gone") || bytes.length < 100) L.fail(400, "没有这篇日记");
+  if (L.mine(e, f.id, "voices", id)) return e.json(200, { ok: true }); if (L.bytes(f.id, "voices").b + bytes.length > L.VQUOTA) L.fail(507, "日记录音的空间满了，先把旧的存到手机再删掉");
+  const r = new Record($app.findCollectionByNameOrId("voices")); r.set("id", id); r.set("fam", f.id); r.set("by", e.auth.id); r.set("size", bytes.length); r.set("file", $filesystem.fileFromBytes(bytes, id + ".bin")); $app.save(r); return e.json(200, { ok: true });
+}, $apis.requireAuth("users"), $apis.bodyLimit(4 << 20));
+routerAdd("GET", "/api/bb/voice/{id}", (e) => {
+  const L = require(`${__hooks}/lib.js`), f = L.fam(e), id = e.request.pathValue("id"), r = L.mine(e, f.id, "voices", id); if (!r || !L.sees(L.mine(e, f.id, "diary", id), e.auth.id)) L.fail(404, "录音找不到了"); const fs = $app.newFilesystem();
+  try { e.response.header().set("Cache-Control", "no-store"); fs.serve(e.response, e.request, r.baseFilesPath() + "/" + r.getString("file"), "voice.bin"); } finally { fs.close(); }
+}, $apis.requireAuth("users"));
+// 日记的录音一段一段转成文字，再整理标点。都是经过一下，不存
+routerAdd("POST", "/api/bb/hear", (e) => {
+  const L = require(`${__hooks}/lib.js`), m = L.models(); L.needWrite(e); L.pace(e, "hear", 30); const wav = toBytes(e.request.body, 4 << 20); if (wav.length < 100) L.fail(400, "没收到录音"); L.use(e); return e.json(200, { text: L.hear(m.voice, wav, () => L.b64(wav), 3000) });
+}, $apis.requireAuth("users"), $apis.bodyLimit(4 << 20));
+routerAdd("POST", "/api/bb/tidy", (e) => { const L = require(`${__hooks}/lib.js`); L.needWrite(e); L.pace(e, "tidy", 10); const t = L.str(e.requestInfo().body.text, 8000); if (!t) L.fail(400, "没有内容"); L.use(e); return e.json(200, { text: L.tidy(L.models().text, t) }); }, $apis.requireAuth("users"));
 
 // ---------- 这家的管理员 ----------
 routerAdd("POST", "/api/bb/fam", (e) => {
@@ -119,9 +140,10 @@ routerAdd("POST", "/api/bb/fam", (e) => {
 }, $apis.requireAuth("users"), $apis.bodyLimit(1 << 20));
 routerAdd("POST", "/api/bb/member", (e) => {
   const L = require(`${__hooks}/lib.js`), f = L.needOwner(e), b = e.requestInfo().body, r = L.mine(e, f.id, "users", L.str(b.id, 15)); if (!r) L.fail(404, "没有这个人");
-  if (b.do === "remove") { if (r.id === e.auth.id) L.fail(400, "不能移除自己"); $app.delete(r); }                                   // 记过的内容都留着
+  if (b.do === "remove") { if (r.id === e.auth.id) L.fail(400, "不能移除自己"); ["voices", "diary"].forEach((n) => $app.findRecordsByFilter(n, "fam = {:f} && by = {:u}", "", 0, 0, { f: f.id, u: r.id }).forEach((x) => $app.delete(x))); $app.delete(r); }                                   // 记过的内容都留着
   else if (b.do === "password") { if (String(b.password || "").length < 40) L.fail(400, "密码没处理好，再试一次"); r.setPassword(String(b.password)); r.set("box", L.sealed(b.box, 300, true)); r.set("v", 2); $app.save(r); }
-  else if (b.do === "nick") { r.set("nick", L.sealed(b.nick, 600, true)); r.set("name", ""); $app.save(r); } else L.fail(400, "不认识的操作");
+  else if (b.do === "nick") { r.set("nick", L.sealed(b.nick, 600, true)); r.set("name", ""); $app.save(r); }
+  else if (b.do === "diary") { if (!f.getBool("diary")) L.fail(403, "这家还没有开通日记"); r.set("diary", b.on === true); $app.save(r); } else L.fail(400, "不认识的操作");
   return e.json(200, { ok: true });
 }, $apis.requireAuth("users"));
 // 搬走 1.x 的明文：手机取回去加密，传上来核对够数，再把明文删掉
@@ -143,13 +165,14 @@ routerAdd("POST", "/api/bb/old", (e) => {
 // ---------- 开通软件的人：只管开通和接口，看不到内容 ----------
 routerAdd("GET", "/api/bb/ops", (e) => {
   const L = require(`${__hooks}/lib.js`); L.needAdmin(e); const d = L.today();
-  return e.json(200, { codes: $app.findRecordsByFilter("opens", "used = ''", "-created", 0, 0).map((r) => ({ id: r.id, code: r.getString("code"), note: r.getString("note") })), fams: $app.findRecordsByFilter("fams", "id != ''", "created", 0, 0).map((f) => ({ id: f.id, note: f.getString("note"), me: f.id === e.auth.getString("fam"), n: $app.countRecords("users", $dbx.hashExp({ fam: f.id })), bytes: L.bytes(f.id).b, use: f.getString("useDay") === d ? f.getInt("useN") : 0, all: f.getInt("useAll"), seen: f.getString("seen") })) });
+  return e.json(200, { codes: $app.findRecordsByFilter("opens", "used = ''", "-created", 0, 0).map((r) => ({ id: r.id, code: r.getString("code"), note: r.getString("note") })), fams: $app.findRecordsByFilter("fams", "id != ''", "created", 0, 0).map((f) => ({ id: f.id, note: f.getString("note"), me: f.id === e.auth.getString("fam"), n: $app.countRecords("users", $dbx.hashExp({ fam: f.id })), bytes: L.bytes(f.id).b, diary: f.getBool("diary"), voice: L.bytes(f.id, "voices").b, use: f.getString("useDay") === d ? f.getInt("useN") : 0, all: f.getInt("useAll"), seen: f.getString("seen") })) });
 }, $apis.requireAuth("users"));
 routerAdd("POST", "/api/bb/ops", (e) => {
   const L = require(`${__hooks}/lib.js`), b = e.requestInfo().body; L.needAdmin(e);
   if (b.do === "code") { const r = new Record($app.findCollectionByNameOrId("opens")); r.set("code", $security.randomStringWithAlphabet(8, "23456789ABCDEFGHJKMNPQRSTUVWXYZ")); r.set("note", L.str(b.note, 40)); $app.save(r); return e.json(200, { code: r.getString("code") }); }
   if (b.do === "undo") { const r = $app.findRecordById("opens", L.str(b.id, 15)); if (!r.getString("used")) $app.delete(r); return e.json(200, { ok: true }); }
   if (b.do === "note") { const r = $app.findRecordById("fams", L.str(b.id, 15)); $app.nonconcurrentDB().newQuery("UPDATE fams SET note={:n} WHERE id={:f}").bind({ n: L.str(b.note, 40), f: r.id }).execute(); return e.json(200, { ok: true }); }
+  if (b.do === "diary") { const r = $app.findRecordById("fams", L.str(b.id, 15)); $app.nonconcurrentDB().newQuery("UPDATE fams SET diary={:n} WHERE id={:f}").bind({ n: b.on === true ? 1 : 0, f: r.id }).execute(); return e.json(200, { ok: true }); }
   if (b.do === "drop") { const id = L.str(b.id, 15); if (id === e.auth.getString("fam")) L.fail(400, "不能删自己家"); L.drop(id); return e.json(200, { ok: true }); }
   L.fail(400, "不认识的操作");
 }, $apis.requireAuth("users"));

@@ -1,7 +1,7 @@
 // 账号、本机数据、同步。全家共用一份记录，各人手机上都存着，断网也能看能记。发出去之前先加密，见 safe.js。
 (function () {
   const ls = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); return true; } catch { return false; } } };
-  const N = window.Net = { base: '', token: '', me: null, logs: new Map(), dirty: new Set(), since: '', fam: null, kid: '', key: null, rev: -1, out: [], bells: [], members: [], can: { text: false, voice: false, image: false }, owner: false, ops: false, codes: {}, pics: { n: 0, bytes: 0, max: 1, due: 0 }, online: true, busy: false, last: 0, on: () => { }, ls };
+  const N = window.Net = { base: '', token: '', me: null, logs: new Map(), dirty: new Set(), since: '', fam: null, kid: '', key: null, rev: -1, out: [], bells: [], members: [], can: { text: false, voice: false, image: false }, owner: false, ops: false, codes: {}, pics: { n: 0, bytes: 0, max: 1, due: 0 }, dia: { write: false, fam: false }, ds: new Map(), dd: new Set(), dsince: '', dtok: '', online: true, busy: false, last: 0, on: () => { }, ls };
   const J = s => { try { return JSON.parse(s); } catch { return null; } };
   class Fail extends Error { constructor(m, code) { super(m); this.code = code; } }
 
@@ -42,17 +42,34 @@
   // 每个请求都可以放心重发：日程带着编号和修改时间，重复提交结果一样
   N.call = async (method, path, body, o = {}) => { const b = N.base; try { return await once(method, path, body, o); } catch (e) { if (e.code || N.base === b && !await hop()) throw e; return once(method, path, body, o); } };
 
+  // ---------- 日记：和记录分开存、分开传。默认只有自己；选了谁，服务器才给谁 ----------
+  const dkey = () => 'bb.diary.' + N.me.id;
+  const dsave = N.dsave = () => { if (N.me) ls.set(dkey(), N.ds.size || N.dtok ? JSON.stringify({ l: [...N.ds.values()], dirty: [...N.dd], since: N.dsince, tok: N.dtok }) : null); }, dread = () => { const d = J(ls.get(dkey())) || {}; N.ds = new Map((d.l || []).map(t => [t.id, t])); N.dd = new Set(d.dirty || []); N.dsince = d.since || ''; N.dtok = d.tok || ''; };
+  N.dlist = () => [...N.ds.values()].filter(t => !t.deleted).sort((a, b) => a.day < b.day ? 1 : a.day > b.day ? -1 : a.time < b.time ? 1 : a.time > b.time ? -1 : b.cu - a.cu); N.dmine = t => t.by === N.me.id;
+  N.dput = t => { t.cu = Math.max(Date.now(), (t.cu || 0) + 1); N.ds.set(t.id, t); N.dd.add(t.id); dsave(); N.on('data'); soon(300); };
+  N.dfresh = o => ({ id: N.id(), by: N.me.id, day: N.today(), time: N.now(), text: '', secs: 0, mime: '', bb: N.baby().id, to: [], deleted: false, cu: 0, ...o });
+  const dseen = () => new Set(J(ls.get('bb.dseen')) || []); N.dnew = () => { const s = dseen(); return N.dlist().filter(t => !N.dmine(t) && !s.has(t.id)); }; N.dsee = () => { const l = N.dnew(); if (l.length) ls.set('bb.dseen', JSON.stringify([...dseen(), ...l.map(t => t.id)].slice(-500))); };
+  const syncD = async () => {
+    const uid = N.me.id, sent = [...N.dd].map(i => N.ds.get(i)).filter(Boolean).slice(0, 100), stamp = new Map(sent.map(t => [t.id, t.cu]));
+    const push = await Promise.all(sent.map(async ({ id, cu, to, deleted, by, ...o }) => ({ id, cu, gone: !!deleted, to: deleted ? [] : to, data: deleted ? '' : await Safe.put(N.key, o, 'diary:' + id) }))), j = await N.call('POST', '/api/bb/d', { since: N.dsince, push }, { timeout: 60000 }); if (!N.me || N.me.id !== uid) return;
+    for (const [i, cu] of stamp) if ((N.ds.get(i) || {}).cu === cu) N.dd.delete(i); const ids = new Set(j.ids), was = new Set(N.ds.keys());
+    for (const r of j.rows) { const o = N.ds.get(r.id); if (o && N.dd.has(r.id) && o.cu > r.cu) continue; if (r.gone) { N.ds.delete(r.id); continue; } try { N.ds.set(r.id, { text: '', secs: 0, day: '', time: '', bb: 'a', ...await Safe.get(N.key, r.data, 'diary:' + r.id), id: r.id, by: r.by, cu: r.cu, to: r.to || [], deleted: false }); } catch { } }
+    for (const i of [...N.ds.keys()]) if (!ids.has(i) && !N.dd.has(i)) N.ds.delete(i);          // 对方收回了，手机上也不留
+    N.dsince = j.at; N.dtok = j.dn; dsave(); const neu = N.dnew().filter(t => !was.has(t.id)); if (neu.length && N.heardD) N.heardD(neu);
+  };
+
   // ---------- 本机数据 ----------
   const key = () => 'bb.data.' + N.me.id, bc = typeof BroadcastChannel === 'function' ? new BroadcastChannel('bb') : null;
   let saving;
-  const write = () => { clearTimeout(saving); saving = null; if (!N.me) return; if (!ls.set(key(), JSON.stringify({ v: 2, logs: [...N.logs.values()], dirty: [...N.dirty], since: N.since, fam: N.fam, rev: N.rev, members: N.members, can: N.can, owner: N.owner, ops: N.ops, pics: N.pics, bells: N.bells, out: N.out }))) N.full = true; bc && bc.postMessage('data'); };
+  const write = () => { clearTimeout(saving); saving = null; if (!N.me) return; if (!ls.set(key(), JSON.stringify({ v: 2, logs: [...N.logs.values()], dirty: [...N.dirty], since: N.since, fam: N.fam, rev: N.rev, members: N.members, can: N.can, owner: N.owner, ops: N.ops, pics: N.pics, dia: N.dia, bells: N.bells, out: N.out }))) N.full = true; bc && bc.postMessage('data'); };
   const save = N.save = () => { saving = saving || setTimeout(write, 120); };
   const read = merge => {
     const d = J(ls.get(key())) || {}, old = d.logs && d.v !== 2;                   // 1.x 留在手机里的：没传上去的那几条要带过来，其他重新取
     if (!merge) { N.logs = new Map(); N.dirty = new Set(); N.out = []; }
     for (const t of d.logs || []) { if (old && !(d.dirty || []).includes(t.id)) continue; const o = N.logs.get(t.id); if (!o || t.cu >= o.cu) N.logs.set(t.id, t); }
-    (d.dirty || []).forEach(i => N.dirty.add(i)); if (old) return; if (!merge) N.since = d.since || '';
-    if (d.out) { const h = new Set(N.out.map(x => x.key)); N.out.push(...d.out.filter(x => !h.has(x.key))); } if (d.bells) N.bells = d.bells; if (d.fam) { N.fam = famOf(d.fam); N.rev = d.rev; N.members = d.members || []; N.can = d.can || N.can; N.owner = !!d.owner; N.ops = !!d.ops; N.pics = d.pics || N.pics; }
+    (d.dirty || []).forEach(i => N.dirty.add(i)); if (old) return dread(); if (!merge) N.since = d.since || '';
+    if (d.out) { const h = new Set(N.out.map(x => x.key)); N.out.push(...d.out.filter(x => !h.has(x.key))); } if (d.bells) N.bells = d.bells; if (d.fam) { N.fam = famOf(d.fam); N.rev = d.rev; N.members = d.members || []; N.can = d.can || N.can; N.owner = !!d.owner; N.ops = !!d.ops; N.pics = d.pics || N.pics; N.dia = d.dia || N.dia; }
+    dread();
   };
   if (bc) bc.onmessage = e => { if (e.data === 'auth') { boot(); N.on('auth'); } else if (N.me) { read(true); N.on('data'); } };
   window.addEventListener('pagehide', () => saving && write());
@@ -85,11 +102,11 @@
     await post('register', { ...b, nick: await Safe.put(raw, nick, 'nick'), box: await Safe.wrap(s.key, raw, 'pass') }, anon); await done(await auth(id, s.auth), raw); if (!b.join) { N.first = true; N.on('data'); }
   };
   N.recover = async (a, code, pw) => { const id = acc(a); weak(pw, a.trim()); const o = await openBy(code, 'rec'), raw = await o.raw((await post('recover', { email: id, rec: o.k.auth }, anon)).box), s = await Safe.pass(pw, id); await post('recover', { email: id, rec: o.k.auth, password: s.auth, box: await Safe.wrap(s.key, raw, 'pass') }, anon); await done(await auth(id, s.auth), raw); };
-  N.logout = () => { stop(); if (N.me && !N.dirty.size) { clearTimeout(saving); saving = null; ls.set(key(), null); }      // 退出或被移除后，手机上不留记录；还没传上去的先留着
-    N.token = N.me = N.key = null; N.logs = new Map(); N.dirty = new Set(); N.out = []; N.since = ''; N.bells = []; N.members = []; N.fam = famOf(null); N.rev = -1; N.owner = N.ops = false; N.codes = {}; ['bb.seen', 'bb.told', 'bb.tick', 'bb.auth', 'bb.kid'].forEach(k => ls.set(k, null)); P.wipe(); bc && bc.postMessage('auth'); N.on('auth'); };
+  N.logout = () => { stop(); if (N.me && !N.dirty.size) { clearTimeout(saving); saving = null; ls.set(key(), null); } if (N.me && !N.dd.size) ls.set(dkey(), null);      // 退出或被移除后，手机上不留记录；还没传上去的先留着
+    N.token = N.me = N.key = null; N.logs = new Map(); N.dirty = new Set(); N.out = []; N.since = ''; N.bells = []; N.members = []; N.fam = famOf(null); N.rev = -1; N.owner = N.ops = false; N.codes = {}; N.dia = { write: false, fam: false }; N.ds = new Map(); N.dd = new Set(); N.dsince = N.dtok = ''; ['bb.dseen', 'bb.seen', 'bb.told', 'bb.tick', 'bb.auth', 'bb.kid'].forEach(k => ls.set(k, null)); P.wipe(); bc && bc.postMessage('auth'); N.on('auth'); };
   N.rename = async n => { n = n.trim().slice(0, 12); if (!n) throw new Fail('称呼不能空', 400); await post('self', { do: 'nick', nick: await Safe.put(N.key, n, 'nick') }); return N.info(); };
   N.password = async (old, pw) => { const id = N.me.email; weak(pw, N.account()); const o = await Safe.pass(old, id), s = await Safe.pass(pw, id); await post('self', { do: 'password', old: o.auth, password: s.auth, box: await Safe.wrap(s.key, N.key, 'pass') }); enter(await auth(id, s.auth)); start(); };
-  N.member = async (m, what, v) => { const b = { id: m.id, do: what }; if (what === 'nick') b.nick = await Safe.put(N.key, v.trim().slice(0, 12), 'nick'); if (what === 'password') { weak(v, m.acc); const s = await Safe.pass(v, acc(m.acc)); b.password = s.auth; b.box = await Safe.wrap(s.key, N.key, 'pass'); } await post('member', b); return N.info(); };
+  N.member = async (m, what, v) => { const b = { id: m.id, do: what }; if (what === 'nick') b.nick = await Safe.put(N.key, v.trim().slice(0, 12), 'nick'); if (what === 'password') { weak(v, m.acc); const s = await Safe.pass(v, acc(m.acc)); b.password = s.auth; b.box = await Safe.wrap(s.key, N.key, 'pass'); } if (what === 'diary') b.on = v; await post('member', b); return N.info(); };
   N.newCode = async rec => { await post('fam', { do: 'codes', keys: await Safe.keys(N.key, rec) }); return N.info(); };
   N.saveFam = async f => {
     f = famOf(f); for (const b of f.babies) { b.name = b.name.trim().slice(0, 20); if (b.birth && !Day.ok(b.birth)) throw new Fail('生日格式不对', 400); b.weeks = Math.round(+b.weeks) || 40; b.bowl = Math.round(+b.bowl) || 250; if (b.weeks < 22 || b.weeks > 43) throw new Fail('出生孕周填 22 到 43 之间的数', 400); if (b.bowl < 50 || b.bowl > 800) throw new Fail('碗的容量填 50 到 800 毫升', 400); b.sups = b.sups.map(x => x.trim().slice(0, 20)).filter((x, i, a) => x && a.indexOf(x) === i).slice(0, 20); }
@@ -110,21 +127,28 @@
   const db = () => dbp || (dbp = new Promise((ok, no) => { const r = indexedDB.open('bb-pics', 1); r.onupgradeneeded = () => r.result.createObjectStore('out', { keyPath: 'id' }); r.onsuccess = () => ok(r.result); r.onerror = () => { dbp = null; no(r.error); }; }));
   const box = async (mode, f) => { const d = await db(); return new Promise((ok, no) => { const t = d.transaction('out', mode), q = f(t.objectStore('out')); t.oncomplete = () => ok(q && q.result); t.onerror = t.onabort = () => no(t.error); }); };
   const url = (id, b) => { if (!seen.has(id)) seen.set(id, URL.createObjectURL(b)); if (seen.size > 60) { const [k, u] = seen.entries().next().value; URL.revokeObjectURL(u); seen.delete(k); } return seen.get(id); };
-  P.shrink = async file => {
+  // big：给 AI 看的，字小的表格要清楚一点；看完就丢。存下来的是小的
+  P.shrink = async (file, big) => {
     const img = new Image(), src = URL.createObjectURL(file);                    // 用图片元素读：旧手机也认，横竖方向会自动摆正
     try { await new Promise((ok, no) => { img.onload = ok; img.onerror = no; img.src = src; }); } catch { URL.revokeObjectURL(src); throw new Error('这张照片打不开，换一张试试'); }
     const jpg = (L, q) => { const k = Math.min(1, L / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); return new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('这张照片打不开，换一张试试')), 'image/jpeg', q)); };
-    try { let b = await jpg(1280, .74); if (b.size > 160 * 1024) b = await jpg(1280, .6); if (b.size > 200 * 1024) b = await jpg(1024, .55); return b; } finally { URL.revokeObjectURL(src); }          // 一般在 100 到 150KB
+    try { if (big) { let b = await jpg(1900, .8); if (b.size > 1.6e6) b = await jpg(1600, .7); return b; } let b = await jpg(1280, .74); if (b.size > 160 * 1024) b = await jpg(1280, .6); if (b.size > 200 * 1024) b = await jpg(1024, .55); return b; } finally { URL.revokeObjectURL(src); }          // 一般在 100 到 150KB
   };
-  P.add = async file => { const blob = await P.shrink(file), id = N.id(); url(id, blob); await box('readwrite', s => s.put({ id, blob, day: N.today(), uid: N.me.id })); return id; };
+  P.add = async file => { const blob = await P.shrink(file), big = N.ready.image ? await P.shrink(file, true) : null, id = N.id(); url(id, blob); await box('readwrite', s => s.put({ id, blob, big, day: N.today(), uid: N.me.id })); return id; };
   const send = async (id, blob) => N.call('POST', `/api/bb/shot/${id}`, await Safe.lock(N.key, new Uint8Array(await blob.arrayBuffer()), 'pic:' + id), { timeout: 60000 }), up = async x => { await send(x.id, x.blob); await box('readwrite', s => s.delete(x.id)); };
-  P.look = async id => { const x = await box('readonly', s => s.get(id)); if (!x) return { see: null }; const [j] = await Promise.all([N.call('POST', '/api/bb/look', x.blob, { timeout: 90000 }), up(x).catch(() => { })]); return j; };        // 看一眼的是原图，存下来的是加密的
-  P.flush = async () => { let l = []; try { l = await box('readonly', s => s.getAll()); } catch { return; } for (const x of l) if (N.me && x.uid === N.me.id && !P.busy) try { await up(x); } catch (e) { if (!e.code) throw e; if (e.code === 507) { N.picFull = e.message; return; } if (e.code === 400) await box('readwrite', s => s.delete(x.id)); } N.picFull = ''; };
+  P.look = async id => { const x = await box('readonly', s => s.get(id)); if (!x) return { see: null }; const [j] = await Promise.all([N.call('POST', '/api/bb/look?v=2', x.big || x.blob, { timeout: 90000 }), up(x).catch(() => { })]); return j; };        // 看一眼的是原图，存下来的是加密的
+  P.flush = async () => { let l = []; try { l = await box('readonly', s => s.getAll()); } catch { return; } for (const x of l) if (N.me && !x.voice && x.uid === N.me.id && !P.busy) try { await up(x); } catch (e) { if (!e.code) throw e; if (e.code === 507) { N.picFull = e.message; return; } if (e.code === 400) await box('readwrite', s => s.delete(x.id)); } N.picFull = ''; };
   P.drop = id => box('readwrite', s => s.delete(id)).catch(() => { });
   P.url = async id => {
     if (seen.has(id)) return seen.get(id); const x = await box('readonly', s => s.get(id)).catch(() => null); if (x) return url(id, x.blob);
     let r; for (const b of [N.base, ...N.bases.filter(q => q !== N.base)]) try { r = await fetch(`${b}/api/bb/shot/${id}`, { headers: { Authorization: N.token } }); break; } catch { } if (!r || !r.ok) throw new Error(r ? '照片找不到了，满一年的会自动删掉' : '没连上服务器，照片看不了'); let b; try { b = await Safe.open(N.key, new Uint8Array(await r.arrayBuffer()), 'pic:' + id); } catch { throw new Error('这张照片打不开'); } return url(id, new Blob([b], { type: 'image/jpeg' }));
   };
+  // 日记的录音：先存在手机里，日记传上去以后再传；要听时取回来解开
+  const V = N.voice = { keep: (id, blob) => box('readwrite', s => s.put({ id, blob, voice: true, uid: N.me.id })), local: async id => { const x = await box('readonly', s => s.get(id)).catch(() => null); return x && x.voice ? x.blob : null; }, drop: id => P.drop(id) };
+  V.flush = async () => { let l = []; try { l = (await box('readonly', s => s.getAll())).filter(x => x.voice); } catch { return; } for (const x of l) if (N.me && x.uid === N.me.id && !N.dd.has(x.id)) { if (!N.ds.has(x.id)) { await P.drop(x.id); continue; } try { await N.call('POST', '/api/bb/voice/' + x.id, await Safe.lock(N.key, new Uint8Array(await x.blob.arrayBuffer()), 'voice:' + x.id), { timeout: 90000 }); await P.drop(x.id); } catch (e) { if (!e.code) throw e; V.why = e.message; } } };
+  V.get = async t => { const b = await V.local(t.id); if (b) return b; let r; try { r = await fetch(`${N.base}/api/bb/voice/${t.id}`, { headers: { Authorization: N.token } }); } catch { throw new Error('没连上服务器，录音听不了'); } if (!r.ok) throw new Error('录音还没传上来，或者已经删了'); try { return new Blob([await Safe.open(N.key, new Uint8Array(await r.arrayBuffer()), 'voice:' + t.id)], { type: t.mime || 'audio/webm' }); } catch { throw new Error('这段录音打不开'); } };
+  // 转成文字：切段去听，拼起来再加标点。tell 报告进度
+  V.text = async (blob, tell = () => { }) => { const ps = Voice.pieces(await Voice.pcm(blob)); let s = ''; for (let i = 0; i < ps.length; i++) { tell(i, ps.length); const j = await N.call('POST', '/api/bb/hear', Voice.encode([ps[i]], 16000), { timeout: 90000 }); s += j.text || ''; } if (!s.trim()) return ''; if (!N.ready.text) return s; tell(ps.length, ps.length); return (await N.call('POST', '/api/bb/tidy', { text: s }, { timeout: 90000 })).text; };
   P.wipe = () => { for (const u of seen.values()) URL.revokeObjectURL(u); seen.clear(); };
 
   // ---------- 改动和同步 ----------
@@ -147,12 +171,12 @@
       for (const t of got) { const o = N.logs.get(t.id); if (o && N.dirty.has(t.id) && o.cu > t.cu) continue; t.deleted ? N.logs.delete(t.id) : N.logs.set(t.id, t); }
       for (const [i, t] of N.logs) if (t.deleted && !N.dirty.has(i)) N.logs.delete(i);
       if (bs.length) { const have = new Set(N.bells.map(b => b.id)), neu = bs.filter(b => !have.has(b.id)); N.bells = [...neu, ...N.bells].sort((a, b) => a.at < b.at ? 1 : -1).slice(0, 100); if (neu.length && N.heard) N.heard(neu); }
-      N.since = j.at; N.last = Date.now(); if (j.rev !== N.rev) N.info().catch(() => { }); save(); if (N.dirty.size || N.out.length) soon(300); else Care.tick().catch(() => { });
+      N.since = j.at; N.last = Date.now(); if (j.rev !== N.rev) N.info().catch(() => { }); save(); if (N.dd.size || (j.dn || '') !== N.dtok) await syncD(); await V.flush(); if (N.dirty.size || N.out.length) soon(300); else Care.tick().catch(() => { });
     } finally { N.busy = false; running = null; N.on(N.online ? 'data' : 'state'); }
   })());
   N.info = async () => {
     const j = await N.call('GET', '/api/bb/me'), open = async (s, tag, d) => { try { return s ? await Safe.get(N.key, s, tag) : d; } catch { return d; } }; if (!N.me) return;
-    N.can = j.ready; N.owner = j.owner; N.ops = j.ops; N.pics = j.pics; N.old = j.old; N.members = await Promise.all(j.members.map(async m => ({ id: m.id, owner: m.owner, acc: m.acc, name: await open(m.nick, 'nick', m.name || '家人') }))); N.codes = { join: await open(j.codes.join, 'joinCode', ''), rec: await open(j.codes.rec, 'recCode', '') };
+    N.can = j.ready; N.owner = j.owner; N.ops = j.ops; N.pics = j.pics; N.old = j.old; N.dia = { write: !!j.diary, fam: !!j.dfam }; N.members = await Promise.all(j.members.map(async m => ({ id: m.id, owner: m.owner, acc: m.acc, diary: m.diary, name: await open(m.nick, 'nick', m.name || '家人') }))); N.codes = { join: await open(j.codes.join, 'joinCode', ''), rec: await open(j.codes.rec, 'recCode', '') };
     const h = await open(j.home, 'home', null); if (h) { N.fam = famOf(h); N.rev = j.rev; } const me = N.members.find(m => m.id === N.me.id); if (me && me.name !== N.me.name) { N.me.name = me.name; ls.set('bb.auth', JSON.stringify({ token: N.token, me: N.me, key: Safe.b64(N.key) })); }
     save(); N.on('data'); if (N.old && !N.moving) { N.moving = true; N.move().then(() => N.on('data'), () => { }).finally(() => N.moving = false); }
   };
@@ -160,8 +184,8 @@
   const live = () => {
     if (es) es.close(); es = null; if (!N.me || typeof EventSource !== 'function') return;
     es = new EventSource(N.base + '/api/realtime');
-    es.addEventListener('PB_CONNECT', e => { N.call('POST', '/api/realtime', { clientId: J(e.data).clientId, subscriptions: ['rows/*', 'rings/*'] }).then(() => soon(100), () => { }); });
-    ['rows/*', 'rings/*'].forEach(k => es.addEventListener(k, () => soon(250)));
+    es.addEventListener('PB_CONNECT', e => { N.call('POST', '/api/realtime', { clientId: J(e.data).clientId, subscriptions: ['rows/*', 'rings/*', 'diary/*'] }).then(() => soon(100), () => { }); });
+    ['rows/*', 'rings/*', 'diary/*'].forEach(k => es.addEventListener(k, () => soon(250)));
   };
   const stop = () => { if (es) es.close(); es = null; clearInterval(tick); clearTimeout(timer); };
   const start = N.start = () => {

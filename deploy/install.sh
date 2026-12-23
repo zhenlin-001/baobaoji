@@ -66,7 +66,7 @@ for d in "$@"; do grep -q "^$d {" $CF && continue
 if [ "${BAK:-}" ]; then caddy validate --config $CF --adapter caddyfile >/dev/null 2>&1 || back; systemctl reload caddy || back; fi
 for d in "$@"; do OK=; for _ in $(seq 30); do curl -fs -m 5 "https://$d/api/health" >/dev/null && OK=1 && break; sleep 2; done; echo "https://$d ${OK:+通了}${OK:-还没通，可能证书还在申请，过一分钟再看}" | sed 's/通了1/通了/'; done
 [ "$(others)" = "$O4" ] && echo "其他程序没有动过" || { echo "注意：其他程序有变化"; diff <(echo "$O4") <(others) || true; }
-ls -1dt $APP/before-* | tail -n +4 | xargs -r rm -rf; echo "装好了，版本 2.0.$CODE"
+ls -1dt $APP/before-* | tail -n +4 | xargs -r rm -rf; echo "装好了，版本 2.$CODE"
 [ "${FIRST:-}" ] && echo "第一个注册的人是管理员。邀请码：$(sed -n 's/^BB_INVITE=//p' $APP/env)"
 exit 0
 }

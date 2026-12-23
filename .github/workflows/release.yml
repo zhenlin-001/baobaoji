@@ -36,4 +36,4 @@ jobs:
       - env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           A=$(sha256sum baobaoji.apk | cut -d' ' -f1); printf '{"code":%s,"sha256":"%s"}\n' "$CODE" "$A" | tee app.json; ls -l
-          gh release create "v2.0.$CODE" --target "$GITHUB_SHA" -R "$GITHUB_REPOSITORY" --title "宝宝记 2.0.$CODE" --notes "安卓安装包" baobaoji.apk app.json
+          gh release create "v2.$CODE" --target "$GITHUB_SHA" -R "$GITHUB_REPOSITORY" --title "宝宝记 2.$CODE" --notes "安卓安装包" baobaoji.apk app.json

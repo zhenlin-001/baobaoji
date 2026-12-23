@@ -17,7 +17,7 @@ def until(f, t=30):
 def page():
     pid = until(lambda: sh(f"pidof {P}").strip()); adb("forward", "tcp:9333", f"localabstract:webview_devtools_remote_{pid}"); u = until(lambda: next(x for x in json.loads(urllib.request.urlopen("http://127.0.0.1:9333/json").read()) if "bg=1" not in x["url"])["webSocketDebuggerUrl"]); return websocket.create_connection(u, suppress_origin=True)
 def js(x):
-    w = page(); w.send(json.dumps({"id": 1, "method": "Runtime.evaluate", "params": {"expression": f"(async()=>{x})()", "awaitPromise": True, "returnByValue": True}}))
+    w = page(); w.send(json.dumps({"id": 1, "method": "Runtime.evaluate", "params": {"userGesture": True, "expression": f"(async()=>{x})()", "awaitPromise": True, "returnByValue": True}}))
     while True:
         r = json.loads(w.recv())
         if r.get("id") == 1: w.close(); assert "exceptionDetails" not in r["result"], r; return r["result"]["result"].get("value")
@@ -47,5 +47,9 @@ try:
         try: t = until(lambda: (lambda x: x if "看看对不对" in x else "")(js("(document.querySelector('.sheet')||{}).innerText||''")), 25)
         except AssertionError: png("look"); print("页面提示：", js("said")); print(adb("logcat", "-d", "-t", "400")[-6000:]); raise
         ok("性状" in t and js("document.querySelector('.ph[data-img]').style.backgroundImage.startsWith('url')")); time.sleep(1); png("look"); js("document.querySelector('#ef .acts .btn:last-child').click()"); pid = until(lambda: js("(Net.list().find(t=>t.pic)||{}).pic")); r = urllib.request.urlopen(urllib.request.Request(f"{B}/api/bb/shot/{pid}", headers={"Authorization": a})); ok(F.opn(A.key, r.read(), "pic:" + pid)[:2] == b"\xff\xd8", "照片加密后到了服务器"); js(f"document.querySelector('.row [data-a=pic]').click()"); time.sleep(2); png("photo"); js("document.querySelector('[data-keep]').click()"); until(lambda: "宝宝记" in sh("content query --uri content://media/external/images/media --projection _display_name:relative_path"), 10); ok(True); ok("shot.jpg" not in sh(f"run-as {P} ls cache"), "手机里不留原图")
+    # 日记：在这台手机的浏览器里真录、真存、真放，再存到“下载”
+    js("bbApp.back()"); A.go("POST", "ops", {"do": "diary", "id": A.go("GET", "me")[1]["fam"], "on": True}); me = js("Net.me.id"); sh(f"pm grant {P} android.permission.RECORD_AUDIO"); js(f"Net.info().then(()=>Net.member(Net.members.find(m=>m.id==='{me}'),'diary',true)).then(()=>1)"); until(lambda: js("!!document.querySelector('[data-a=diary]')")); js("document.querySelector('[data-a=diary]').click()"); time.sleep(2); png("diary")
+    ok(js("Voice.long(()=>{}).then(()=>{Voice.cancel();return 1})") == 1, "话筒打得开"); STATE["heard"] = "今天你会站了"; STATE["tidy"] = "今天你会站了。"
+    js("(()=>{const c=new AudioContext(),o=c.createOscillator(),g=c.createGain(),d=c.createMediaStreamDestination();g.gain.value=.4;o.connect(g);g.connect(d);o.start();c.resume();navigator.mediaDevices.getUserMedia=async()=>d.stream.clone();return 1})()"); js("document.querySelector('[data-a=dsay]').click()"); time.sleep(5); png("drec"); ok("mHoldScreen" in sh("dumpsys power; dumpsys window") or "SCREEN_BRIGHT" in sh("dumpsys power"), "录的时候屏幕不灭"); js("document.querySelector('#rB').click()"); until(lambda: "会站了" in js("(document.querySelector('.dtext')||{}).innerText||''"), 25); png("dopen"); print("录音格式：", js("JSON.stringify(Net.dlist()[0])")); js("document.querySelector('[data-a=dplay]').click()"); time.sleep(2.5); ok(js("document.querySelector('#dp u').style.width") not in ("", "0%"), "放得出来"); js("document.querySelector('[data-a=dkeep]').click()"); ok(until(lambda: ".wav" in sh("ls /sdcard/Download/*")), "存到了下载"); print(sh("ls -l /sdcard/Download/*"))
     print(f"模拟手机流程：{n} 项通过")
 finally: p.kill()

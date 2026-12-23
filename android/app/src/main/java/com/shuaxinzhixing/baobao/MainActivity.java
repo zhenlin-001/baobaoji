@@ -18,6 +18,7 @@ import android.print.PrintManager;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.util.Base64;
+import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
@@ -153,17 +154,35 @@ public class MainActivity extends Activity {
             getSystemService(NotificationManager.class).cancelAll();
         }
 
+        /** 录日记时屏幕不要自己灭。 */
+        @JavascriptInterface
+        public void awake(boolean on) {
+            runOnUiThread(() -> {
+                if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            });
+        }
+
+        /** 日记的录音和文字，存进手机的“下载”。 */
+        @JavascriptInterface
+        public boolean saveFile(String b64, String name, String mime) {
+            return Build.VERSION.SDK_INT >= 29 && put(MediaStore.Downloads.EXTERNAL_CONTENT_URI, b64, name, mime, "Download/宝宝记");
+        }
+
         /** 照片存进系统相册。安卓 10 以下要另外要权限，不做，提示去电脑上存。 */
         @JavascriptInterface
         public boolean savePic(String b64, String name) {
-            if (Build.VERSION.SDK_INT < 29) return false;
+            return Build.VERSION.SDK_INT >= 29 && put(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, b64, name, "image/jpeg", "Pictures/宝宝记");
+        }
+
+        private boolean put(Uri where, String b64, String name, String mime, String folder) {
             ContentValues v = new ContentValues();
-            v.put(MediaStore.Images.Media.DISPLAY_NAME, name);
-            v.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
-            v.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/宝宝记");
+            v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+            v.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+            v.put(MediaStore.MediaColumns.RELATIVE_PATH, folder);
             Uri u = null;
             try {
-                u = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+                u = getContentResolver().insert(where, v);
                 try (OutputStream out = getContentResolver().openOutputStream(u)) {
                     out.write(Base64.decode(b64, Base64.DEFAULT));
                 }
@@ -251,7 +270,7 @@ public class MainActivity extends Activity {
     private static WebResourceResponse ok(String mime, InputStream in) {
         Map<String, String> h = new HashMap<>();
         h.put("Cache-Control", "no-store");
-        h.put("Content-Security-Policy", "default-src 'self'; connect-src 'self' https: blob:" + (BuildConfig.DEBUG ? " http://10.0.2.2:*" : "") + "; img-src 'self' https: blob: data:; worker-src 'none'; object-src 'none'; style-src 'self' 'unsafe-inline'; base-uri 'none'");
+        h.put("Content-Security-Policy", "default-src 'self'; connect-src 'self' https: blob:" + (BuildConfig.DEBUG ? " http://10.0.2.2:*" : "") + "; img-src 'self' https: blob: data:; media-src 'self' blob:; worker-src 'none'; object-src 'none'; style-src 'self' 'unsafe-inline'; base-uri 'none'");
         return new WebResourceResponse(mime, mime.startsWith("text/") || mime.endsWith("javascript") || mime.endsWith("json") ? "utf-8" : null, 200, "OK", h, in);
     }
 
