@@ -9,3 +9,5 @@ def week(cod=(0, 3), rib=(1, 4, 6), egg=(0, 2, 4, 6), bad=None):
         c = x("下午", "香蕉", f("香蕉", .5, "根"), how="切小块") if d % 2 else x("下午", "苹果泥", f("苹果", 40), how="蒸软压泥"); days.append([a, b, c])
     if bad: days[bad[0]][bad[1]] = bad[2]
     return {"want": [{"n": "鳕鱼", "q": 2, "u": "顿"}, {"n": "排骨", "q": 3, "u": "顿"}, {"n": "蛋黄", "q": 4, "u": "个"}, {"n": "牛油果", "q": 5, "u": "顿"}], "days": days, "say": ""}
+
+def flat(w): return {"want": w["want"], "meals": [{"d": i + 1, **y} for i, d in enumerate(w["days"]) for y in d], "say": w["say"]}
