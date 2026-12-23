@@ -166,16 +166,27 @@ public class MainActivity extends Activity {
         /** 日记的录音和文字，存进手机的“下载”。 */
         @JavascriptInterface
         public boolean saveFile(String b64, String name, String mime) {
-            return Build.VERSION.SDK_INT >= 29 && put(MediaStore.Downloads.EXTERNAL_CONTENT_URI, b64, name, mime, "Download/宝宝记");
+            return Build.VERSION.SDK_INT >= 29 && put(MediaStore.Downloads.EXTERNAL_CONTENT_URI, b64, name, mime, "Download/宝宝记") != null;
         }
 
         /** 照片存进系统相册。安卓 10 以下要另外要权限，不做，提示去电脑上存。 */
         @JavascriptInterface
         public boolean savePic(String b64, String name) {
-            return Build.VERSION.SDK_INT >= 29 && put(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, b64, name, "image/jpeg", "Pictures/宝宝记");
+            return Build.VERSION.SDK_INT >= 29 && put(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, b64, name, "image/jpeg", "Pictures/宝宝记") != null;
         }
 
-        private boolean put(Uri where, String b64, String name, String mime, String folder) {
+        /** 菜谱图片：先存进相册，再打开系统的“发送给”，选微信就能发给阿姨。 */
+        @JavascriptInterface
+        public boolean sharePic(String b64, String name) {
+            Uri u = Build.VERSION.SDK_INT < 29 ? null : put(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, b64, name, "image/jpeg", "Pictures/宝宝记");
+            if (u == null) return false;
+            Intent i = new Intent(Intent.ACTION_SEND).setType("image/jpeg").putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            i.setClipData(android.content.ClipData.newRawUri("", u));
+            runOnUiThread(() -> startActivity(Intent.createChooser(i, "发给")));
+            return true;
+        }
+
+        private Uri put(Uri where, String b64, String name, String mime, String folder) {
             ContentValues v = new ContentValues();
             v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
             v.put(MediaStore.MediaColumns.MIME_TYPE, mime);
@@ -186,10 +197,10 @@ public class MainActivity extends Activity {
                 try (OutputStream out = getContentResolver().openOutputStream(u)) {
                     out.write(Base64.decode(b64, Base64.DEFAULT));
                 }
-                return true;
+                return u;
             } catch (IOException | RuntimeException e) {
                 if (u != null) getContentResolver().delete(u, null, null);
-                return false;
+                return null;
             }
         }
 

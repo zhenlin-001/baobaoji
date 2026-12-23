@@ -14,6 +14,7 @@ class H(BaseHTTPRequestHandler):
         last = json.loads(raw)["messages"][-1]["content"]
         if isinstance(last, list): return self.chat(json.dumps(STATE["see"], ensure_ascii=False) if last[-1].get("type") == "image_url" else STATE["heard"])
         if "口述的日记" in json.loads(raw)["messages"][0]["content"]: return self.chat(json.dumps({"text": STATE.get("tidy") or json.loads(last)}, ensure_ascii=False))
+        if "【排一周辅食】" in last: STATE.setdefault("menus", []).append(json.loads(raw)["messages"]); time.sleep(STATE.get("slow", 0)); q = STATE["menu"]; v = q.pop(0) if len(q) > 1 else q[0]; return self.chat(v if isinstance(v, str) else json.dumps(v, ensure_ascii=False))
         if "【问题】" in last or "这些数字不在数据里" in last: STATE["asked"].append(last); return self.chat(STATE["talk"].pop(0) if len(STATE["talk"]) > 1 else STATE["talk"][0])
         v = STATE["script"].get(json.loads(re.search(r"用户说的话：(.*)$", last, re.S).group(1)), {"items": [], "other": "none"})
         if m == "blank": STATE["mode"] = "ok"; return self.chat("  ")

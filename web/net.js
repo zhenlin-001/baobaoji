@@ -102,14 +102,14 @@
     await post('register', { ...b, nick: await Safe.put(raw, nick, 'nick'), box: await Safe.wrap(s.key, raw, 'pass') }, anon); await done(await auth(id, s.auth), raw); if (!b.join) { N.first = true; N.on('data'); }
   };
   N.recover = async (a, code, pw) => { const id = acc(a); weak(pw, a.trim()); const o = await openBy(code, 'rec'), raw = await o.raw((await post('recover', { email: id, rec: o.k.auth }, anon)).box), s = await Safe.pass(pw, id); await post('recover', { email: id, rec: o.k.auth, password: s.auth, box: await Safe.wrap(s.key, raw, 'pass') }, anon); await done(await auth(id, s.auth), raw); };
-  N.logout = () => { stop(); if (N.me && !N.dirty.size) { clearTimeout(saving); saving = null; ls.set(key(), null); } if (N.me && !N.dd.size) ls.set(dkey(), null);      // 退出或被移除后，手机上不留记录；还没传上去的先留着
-    N.token = N.me = N.key = null; N.logs = new Map(); N.dirty = new Set(); N.out = []; N.since = ''; N.bells = []; N.members = []; N.fam = famOf(null); N.rev = -1; N.owner = N.ops = false; N.codes = {}; N.dia = { write: false, fam: false }; N.ds = new Map(); N.dd = new Set(); N.dsince = N.dtok = ''; ['bb.dseen', 'bb.seen', 'bb.told', 'bb.tick', 'bb.auth', 'bb.kid'].forEach(k => ls.set(k, null)); P.wipe(); bc && bc.postMessage('auth'); N.on('auth'); };
+  N.logout = () => { stop(); N.gone = N.me && N.me.id; if (N.me && !N.dirty.size) { clearTimeout(saving); saving = null; ls.set(key(), null); } if (N.me && !N.dd.size) ls.set(dkey(), null);      // 退出或被移除后，手机上不留记录；还没传上去的先留着
+    N.token = N.me = N.key = null; N.logs = new Map(); N.dirty = new Set(); N.out = []; N.since = ''; N.bells = []; N.members = []; N.fam = famOf(null); N.rev = -1; N.owner = N.ops = false; N.codes = {}; N.dia = { write: false, fam: false }; N.ds = new Map(); N.dd = new Set(); N.dsince = N.dtok = ''; if (N.gone) ls.set('bb.menu.' + N.gone, null); ['bb.dseen', 'bb.seen', 'bb.told', 'bb.tick', 'bb.auth', 'bb.kid'].forEach(k => ls.set(k, null)); P.wipe(); bc && bc.postMessage('auth'); N.on('auth'); };
   N.rename = async n => { n = n.trim().slice(0, 12); if (!n) throw new Fail('称呼不能空', 400); await post('self', { do: 'nick', nick: await Safe.put(N.key, n, 'nick') }); return N.info(); };
   N.password = async (old, pw) => { const id = N.me.email; weak(pw, N.account()); const o = await Safe.pass(old, id), s = await Safe.pass(pw, id); await post('self', { do: 'password', old: o.auth, password: s.auth, box: await Safe.wrap(s.key, N.key, 'pass') }); enter(await auth(id, s.auth)); start(); };
   N.member = async (m, what, v) => { const b = { id: m.id, do: what }; if (what === 'nick') b.nick = await Safe.put(N.key, v.trim().slice(0, 12), 'nick'); if (what === 'password') { weak(v, m.acc); const s = await Safe.pass(v, acc(m.acc)); b.password = s.auth; b.box = await Safe.wrap(s.key, N.key, 'pass'); } if (what === 'diary') b.on = v; await post('member', b); return N.info(); };
   N.newCode = async rec => { await post('fam', { do: 'codes', keys: await Safe.keys(N.key, rec) }); return N.info(); };
   N.saveFam = async f => {
-    f = famOf(f); for (const b of f.babies) { b.name = b.name.trim().slice(0, 20); if (b.birth && !Day.ok(b.birth)) throw new Fail('生日格式不对', 400); b.weeks = Math.round(+b.weeks) || 40; b.bowl = Math.round(+b.bowl) || 250; if (b.weeks < 22 || b.weeks > 43) throw new Fail('出生孕周填 22 到 43 之间的数', 400); if (b.bowl < 50 || b.bowl > 800) throw new Fail('碗的容量填 50 到 800 毫升', 400); b.sups = b.sups.map(x => x.trim().slice(0, 20)).filter((x, i, a) => x && a.indexOf(x) === i).slice(0, 20); }
+    f = famOf(f); for (const b of f.babies) { b.name = b.name.trim().slice(0, 20); if (b.birth && !Day.ok(b.birth)) throw new Fail('生日格式不对', 400); b.weeks = Math.round(+b.weeks) || 40; b.bowl = Math.round(+b.bowl) || 250; if (b.weeks < 22 || b.weeks > 43) throw new Fail('出生孕周填 22 到 43 之间的数', 400); if (b.bowl < 50 || b.bowl > 800) throw new Fail('碗的容量填 50 到 800 毫升', 400); b.avoid = String(b.avoid || '').trim().slice(0, 100); b.sups = b.sups.map(x => x.trim().slice(0, 20)).filter((x, i, a) => x && a.indexOf(x) === i).slice(0, 20); }
     if (f.babies.length > 1) { const ns = f.babies.map(b => b.name); if (ns.some(n => !n) || new Set(ns).size < ns.length) throw new Fail('不止一个宝宝时，每个都要有自己的小名', 400); }
     try { const j = await post('fam', { do: 'home', rev: N.rev, home: await Safe.put(N.key, f, 'home') }); N.fam = f; N.rev = j.rev; save(); } catch (e) { if (e.code === 409) await N.info().catch(() => { }); throw e; } N.on('data');
   };
@@ -155,7 +155,8 @@
   N.id = () => { const a = 'abcdefghijklmnopqrstuvwxyz0123456789', r = crypto.getRandomValues(new Uint8Array(15)); return [...r].map(x => a[x % 36]).join(''); };
   N.put = (...list) => { for (const t of list) { t.cu = Math.max(Date.now(), (t.cu || 0) + 1); N.logs.set(t.id, t); N.dirty.add(t.id); } for (const t of list) try { Care.now(t); } catch { } save(); N.on('data'); soon(500); };
   // 默认只看当前这个宝宝；没写是谁的，算第一个
-  N.of = t => N.fam.babies.some(b => b.id === t.bb) ? t.bb : N.fam.babies[0].id; N.all = () => [...N.logs.values()].filter(t => !t.deleted); N.list = i => { const l = N.all(); if (!N.many()) return l; const k = N.baby(i).id; return l.filter(t => N.of(t) === k); };
+  N.of = t => N.fam.babies.some(b => b.id === t.bb) ? t.bb : N.fam.babies[0].id; N.all = () => [...N.logs.values()].filter(t => !t.deleted && t.kind !== 'menu');          // 菜谱不是记录，任何统计、列表、问答都看不到它
+  N.list = i => { const l = N.all(); if (!N.many()) return l; const k = N.baby(i).id; return l.filter(t => N.of(t) === k); };
   const pack = async t => { const { id, cu, deleted, ...o } = t; return { id, cu, gone: !!deleted, pic: deleted ? '' : t.pic || '', data: deleted ? '' : await Safe.put(N.key, o, 'row:' + id) }; }, BLANK = { kind: 'note', day: '', time: '', ml: 0, mins: 0, name: '', note: '', kg: 0, cm: 0, hc: 0, form: '', color: '', grp: '', src: '', pic: '', said: '', by: '', who: '', bb: 'a' };
   const unpack = async r => { if (r.gone) return { id: r.id, cu: r.cu, deleted: true }; try { return { ...BLANK, ...await Safe.get(N.key, r.data, 'row:' + r.id), id: r.id, cu: r.cu, deleted: false }; } catch { return null; } }, bell = async r => { try { const o = await Safe.get(N.key, r.data, 'ring:' + r.k); return { ...o, id: r.id, s: r.at, at: o.at || r.at }; } catch { return null; } };
   let timer, running; const soon = ms => { clearTimeout(timer); timer = setTimeout(() => N.sync().catch(() => { }), ms); };
@@ -197,11 +198,25 @@
   window.addEventListener('online', () => soon(200)); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') soon(100); });
   boot();
 
+  // ---------- 一周菜谱：定下来的跟记录一样加密同步，没定的只在自己手机里 ----------
+  // wk 从哪天开始，days 七天，want 说好要几顿的，ask 说过的要求，at 什么时候定的
+  N.menus = i => { const k = N.baby(i).id; return [...N.logs.values()].filter(t => t.kind === 'menu' && !t.deleted && N.of(t) === k && Array.isArray(t.days)).sort((a, b) => b.at - a.at); }; N.menuOn = (day, i) => N.menus(i).find(t => t.wk <= day && day <= Day.add(t.wk, 6)) || null;
+  const mk = () => 'bb.menu.' + N.me.id; N.draft = i => { if (!N.me) return null; const d = J(ls.get(mk())), k = N.baby(i).id; return d && d[k] || null; }; N.setDraft = (m, i) => { const k = m ? N.of(m) : N.baby(i).id, d = J(ls.get(mk())) || {}; if (m) d[k] = m; else delete d[k]; ls.set(mk(), Object.keys(d).length ? JSON.stringify(d) : null); };
+  // 谁能定：管理员点过名的按点名；没点过，就是管理员和叫爸爸、妈妈的人
+  N.chef = i => { const l = N.fam.chefs, m = N.members.find(x => x.id === (i || (N.me || {}).id)); return !!m && (Array.isArray(l) ? l.includes(m.id) : !!m.owner || /^(宝|老|孩子)?[爸妈]/.test(m.name)); };
+  N.menuAsk = async (q, o) => {
+    const b = N.baby(o.bb), h = N.homeOf(b.id), t = N.today(), ag = Grow.age(h, t), g = Grow.guide(ag.m), r = Grow.recentFood(N.list(b.id), t), hide = s => b.name ? String(s).split(b.name).join('宝宝') : s, ate = r.days >= 14 ? r.names.join('、') : '';
+    if (ag.m < 0) throw new Fail('先在“我的”里填上宝宝生日，菜谱要按月龄排', 400); if (ag.m < 6) throw new Fail('满 6 个月以后再排辅食', 400);
+    const facts = `宝宝 ${Grow.ageText(ag.m)}。这个月龄：辅食每天 ${g.meal}，每天至少 4 类${g.each ? '；' + g.each : ''}${g.feel ? '；粗细：' + g.feel : ''}。${r.ml ? `最近每次大约吃 ${r.ml} 毫升。` : ''}从 ${Grow.md(o.wk)} 周${Day.WK[Day.wd(o.wk)]} 开始排 7 天，第 1 天就是这天。`;
+    const j = await N.call('POST', '/api/bb/menu', { q: hide(q), ask: (o.ask || []).map(hide), m: ag.m, facts: hide(facts), avoid: b.avoid || '', ate, n: o.n, prev: o.prev, only: o.only }, { timeout: 280000 }); return { ...j, ate };
+  };
+  N.hear = async wav => (await N.call('POST', '/api/bb/hear?for=ask', wav, { timeout: 90000 })).text || '';
+
   // ---------- 一句话变记录 ----------
   N.today = () => { const d = new Date(); return `${d.getFullYear()}-${Day.pad(d.getMonth() + 1)}-${Day.pad(d.getDate())}`; };
   N.now = () => { const d = new Date(); return Day.pad(d.getHours()) + ':' + Day.pad(d.getMinutes()); };
   const kids = () => N.many() ? N.babies() : null, ctx = () => ({ sups: [...new Set(N.babies().flatMap(b => b.sups))], bowl: N.home.bowl, kids: N.many() ? N.babies().map(b => b.name) : [] });
-  const local = text => { const items = Day.asking(text) ? [] : Day.parse(text, N.today(), N.now(), ctx().sups, N.home.bowl, kids()); return { said: text, items, other: items.length ? '' : Day.asking(text) ? 'ask' : 'none' }; };
+  const local = text => { const plan = Day.planning(text), items = plan || Day.asking(text) ? [] : Day.parse(text, N.today(), N.now(), ctx().sups, N.home.bowl, kids()); return { said: text, items, other: items.length ? '' : plan ? 'plan' : Day.asking(text) ? 'ask' : 'none' }; };
   // 听出是哪个宝宝：几个宝宝各记一条；没说是谁的，先不记，问一声
   const split = j => { if (!j.items) return local(j.said); const l = N.babies(); j.items = j.items.flatMap(({ kids: k, ...o }) => !N.many() ? [{ ...o, bb: l[0].id }] : k && k.length ? k.map(i => ({ ...o, bb: l[i].id })) : [{ ...o, bb: '' }]); return j; };
   N.say = async x => {

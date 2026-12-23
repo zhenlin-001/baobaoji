@@ -93,7 +93,7 @@ routerAdd("POST", "/api/bb/say", (e) => {
     const bytes = toBytes(e.request.body, 12 << 20), n = bytes.length > 4 ? bytes[0] << 16 | bytes[1] << 8 | bytes[2] : 0; if (n < 2 || n > 20000 || bytes.length < n + 104) L.fail(400, "没收到录音"); const head = JSON.parse(toString(new Uint8Array(bytes.slice(4, 4 + n)))), wav = bytes.slice(4 + n);
     at = L.when(head); H = L.ctx(head.ctx); L.use(e); text = L.hear(m.voice, wav, () => L.b64(wav)); if (!text) return e.json(200, { said: "", items: [], other: "quiet" });
   } else { const b = e.requestInfo().body; at = L.when(b); H = L.ctx(b.ctx); text = L.str(b.text, 500); if (!text) L.fail(400, "没有内容"); if (m.text.key) L.use(e); }
-  if (!m.text.key) return e.json(200, { said: text, items: null, other: "" }); if (L.Day.asking(text)) return e.json(200, { said: text, items: [], other: "ask" });
+  if (!m.text.key) return e.json(200, { said: text, items: null, other: "" }); if (L.Day.planning(text)) return e.json(200, { said: text, items: [], other: "plan" }); if (L.Day.asking(text)) return e.json(200, { said: text, items: [], other: "ask" });
   return e.json(200, L.parse(m.text, text, at[0], at[1], H));
 }, $apis.requireAuth("users"), $apis.bodyLimit(12 << 20));
 routerAdd("POST", "/api/bb/look", (e) => {
@@ -104,6 +104,10 @@ routerAdd("POST", "/api/bb/look", (e) => {
 routerAdd("POST", "/api/bb/ask", (e) => {
   const L = require(`${__hooks}/lib.js`), b = e.requestInfo().body, q = L.str(b.q, 300), text = L.str(b.text, 40000), conf = L.models().text; L.pace(e, "ask", 8); if (!q || !text) L.fail(400, "没有内容"); if (!conf.key) return e.json(200, { text: "", why: "还没开通 AI，先看下面的数" }); L.use(e);
   const r = L.talk(conf, text, q, (Array.isArray(b.hist) ? b.hist : []).filter((h) => h && h.q && h.a)); return e.json(200, { text: r.text, odd: r.odd });
+}, $apis.requireAuth("users"), $apis.bodyLimit(1 << 20));
+
+routerAdd("POST", "/api/bb/menu", (e) => {
+  const L = require(`${__hooks}/lib.js`), conf = L.models().text; L.pace(e, "menu", 6); if (!conf.key) L.fail(424, "还没开通 AI"); L.use(e); return e.json(200, L.menu(conf, e.requestInfo().body));
 }, $apis.requireAuth("users"), $apis.bodyLimit(1 << 20));
 
 // ---------- 日记 ----------
@@ -123,7 +127,7 @@ routerAdd("GET", "/api/bb/voice/{id}", (e) => {
 }, $apis.requireAuth("users"));
 // 日记的录音一段一段转成文字，再整理标点。都是经过一下，不存
 routerAdd("POST", "/api/bb/hear", (e) => {
-  const L = require(`${__hooks}/lib.js`), m = L.models(); L.needWrite(e); L.pace(e, "hear", 30); const wav = toBytes(e.request.body, 4 << 20); if (wav.length < 100) L.fail(400, "没收到录音"); L.use(e); return e.json(200, { text: L.hear(m.voice, wav, () => L.b64(wav), 3000) });
+  const L = require(`${__hooks}/lib.js`), m = L.models(); const quick = e.request.url.query().get("for") === "ask"; quick ? L.fam(e) : L.needWrite(e); L.pace(e, quick ? "hearq" : "hear", quick ? 10 : 30); const wav = toBytes(e.request.body, 4 << 20); if (wav.length < 100) L.fail(400, "没收到录音"); L.use(e); return e.json(200, { text: L.hear(m.voice, wav, () => L.b64(wav), 3000) });
 }, $apis.requireAuth("users"), $apis.bodyLimit(4 << 20));
 routerAdd("POST", "/api/bb/tidy", (e) => { const L = require(`${__hooks}/lib.js`); L.needWrite(e); L.pace(e, "tidy", 10); const t = L.str(e.requestInfo().body.text, 8000); if (!t) L.fail(400, "没有内容"); L.use(e); return e.json(200, { text: L.tidy(L.models().text, t) }); }, $apis.requireAuth("users"));
 

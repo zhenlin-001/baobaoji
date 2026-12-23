@@ -67,6 +67,42 @@
   G.TEX = ['泥糊', '碎末', '碎块', '块状']; G.FORM = ['水样', '稀糊', '软', '成形', '干硬']; G.COLOR = ['黄', '棕', '绿', '黑', '红', '灰白'];
   G.texHint = function (m, form) { var i = G.TEX.indexOf(form); return i < 0 || m < 6 ? '' : m >= 9 && i === 0 || m >= 12 && i === 1 ? '这个月龄可以做得再粗一点：' + G.guide(m).feel : m < 9 && i >= 3 ? '这个月龄先做软一点、碎一点：' + G.guide(m).feel : ''; };
 
+  // ---------- 一周菜谱：顿数、忌口、买菜、对照，都由程序算 ----------
+  G.MEALS = { 1: ['中午'], 2: ['上午', '下午'], 3: ['早上', '中午', '下午'], 4: ['早上', '中午', '下午', '晚上'], 5: ['早上', '上午', '中午', '下午', '晚上'] }; G.MUNIT = ['克', '个', '毫升', '勺', '片', '根', '块']; var CUT = { 早上: 570, 上午: 660, 中午: 840, 下午: 1080, 晚上: 1290 };
+  G.mealsFor = function (m) { return m < 7 ? 1 : m < 9 ? 2 : 3; };
+  var SEA = /鱼|虾|蟹|贝|蛤|蚝|鱿|蛏|海鲜|鳕/, NUT = /坚果|花生|核桃|腰果|杏仁|松子|开心果|榛|巴旦木|瓜子/, WIDE = [[/海鲜|水产|海产/, SEA], [/^鱼/, /鱼|鳕/], [/虾/, /虾/], [/蛋/, /蛋/], [/奶|乳/, /奶(?!白菜)|酪|芝士|黄油/], [/坚果/, NUT], [/大豆|黄豆|豆制品|豆类/, /豆腐|豆浆|豆干|腐竹|黄豆|黑豆|毛豆|豆皮/], [/小麦|麸质|面粉/, /面|馒头|包子|饺|馄饨|云吞|意粉|麦|吐司|松饼|饼/], [/青菜|绿叶菜|叶菜/, /青菜|菠菜|白菜|油菜|油麦菜|上海青|菜心|生菜|苋菜|空心菜|芥蓝|茼蒿|豆苗|娃娃菜|西兰花|西蓝花/], [/^肉类?$/, /肉|排骨|牛|猪|鸡(?!蛋)|鸭|羊|肝|里脊/], [/水果/, /果|梨|桃|香蕉|橙|莓|葡萄|芒|木瓜|柚|西梅|瓜(?!$^)/]], bare = function (s) { return String(s || '').replace(/^(新鲜|去刺|去骨|真|熟|嫩|冷冻|无刺)+/, ''); };
+  G.isFood = function (f, w) { f = bare(f); w = bare(w); if (!f || !w) return false; if (f.indexOf(w) >= 0 || f.length > 1 && w.indexOf(f) >= 0) return true; for (var i = 0; i < WIDE.length; i++) if (WIDE[i][0].test(w)) return WIDE[i][1].test(f); return false; };
+  G.avoids = function (s) { return String(s || '').replace(/过敏|不能吃|不要吃|不吃|忌口|没有|无/g, '').split(/[，,、;；。和跟\s]+/).filter(function (x) { return x && x.length < 13; }).slice(0, 20); };
+  // 这一顿能不能给：返回原因，空就是可以
+  G.mealBad = function (x, m, av) {
+    var ns = [x.name].concat(x.foods.map(function (f) { return f.n; })), s = ns.join('、'), all = s + '。' + (x.how || ''), h, dry = all.replace(/(不|别|无|没)(再)?(加|放|用)?(任何)?(食)?(盐|糖|蜂蜜|酱油|调料|味精)([和、或]?(盐|糖|蜂蜜|酱油))*/g, '');
+    for (var i = 0; i < (av || []).length; i++) if (ns.some(function (n) { return G.isFood(n, av[i]) || n.indexOf(av[i]) >= 0; })) return '有' + av[i] + '，你们填过不能吃';
+    if (h = all.match(/银鳕鱼|金枪鱼|吞拿鱼|剑鱼|旗鱼|鲨鱼|鱼翅|马林鱼/)) return h[0] + '汞含量偏高，换一种鱼'; if (/蜂蜜/.test(dry) && m < 12) return '1 岁以内不能吃蜂蜜'; if (m < 12 && (h = dry.match(/食盐|加盐|少许盐|盐|酱油|生抽|老抽|蚝油|味精|鸡精|白糖|冰糖|红糖|砂糖|糖水/))) return '1 岁以内不加' + h[0];
+    if (/刺身|生鱼片|溏心|半熟|生鸡蛋/.test(all)) return '要彻底做熟'; if (m < 36 && NUT.test(s) && !/碎|粉|酱|泥|磨|打/.test(all)) return '坚果要磨碎，不能整粒吃'; return '';
+  };
+  G.wantN = function (days, w) { var n = 0, q = 0; days.forEach(function (d) { d.forEach(function (x) { var h = x.foods.filter(function (f) { return G.isFood(f.n, w.n); }); if (h.length || G.isFood(x.name, w.n) && x.name.indexOf(bare(w.n)) >= 0) n++; h.forEach(function (f) { if (f.u === '个') q += f.q; }); }); }); return w.u === '个' && q ? r2(q) : n; };
+  // want：要求的顿数对不对；ate：吃过的名字连成一串，空就是记录太少，分不出哪些是第一次
+  G.menuCheck = function (days, want, o) {
+    var out = [], seen = {}; days.forEach(function (d, i) { var neu = []; d.forEach(function (x, j) { var b = G.mealBad(x, o.m, o.avoid); if (b) out.push({ t: 'bad', d: i, i: j, say: b }); if (o.ate) x.foods.forEach(function (f) { var k = bare(f.n); if (!seen[k] && o.ate.indexOf(k) < 0) { seen[k] = 1; neu.push(k); } }); }); if (neu.length > 1) out.push({ t: 'new', d: i, say: '同一天有 ' + neu.length + ' 种没吃过的：' + neu.join('、') }); });
+    (want || []).forEach(function (w) { var n = G.wantN(days, w); if (n !== w.q) out.push({ t: 'want', n: n, w: w, say: w.n + '要 ' + w.q + ' ' + w.u + '，排了 ' + n + ' ' + w.u }); }); return out;
+  };
+  G.firsts = function (days, ate) { var seen = {}, o = {}; if (ate) days.forEach(function (d, i) { d.forEach(function (x, j) { x.foods.forEach(function (f) { var k = bare(f.n); if (!seen[k] && ate.indexOf(k) < 0) { seen[k] = 1; (o[i + '.' + j] = o[i + '.' + j] || []).push(f.n); } }); }); }); return o; };
+  G.menuBuy = function (days) {
+    var m = {}, ord = []; days.forEach(function (d) { d.forEach(function (x) { x.foods.forEach(function (f) { if (/^(清|温|热|开|白)*水$/.test(f.n)) return; var e = m[f.n] || (ord.push(f.n), m[f.n] = {}); e[f.u] = (e[f.u] || 0) + f.q; }); }); });
+    var gs = { 肉蛋鱼: [], 蔬菜水果: [], 主食: [], 豆类和奶: [], 其他: [] }; ord.forEach(function (n) { var g = G.groups(n), k = g.indexOf(3) >= 0 || g.indexOf(4) >= 0 ? '肉蛋鱼' : g.indexOf(5) >= 0 || g.indexOf(6) >= 0 ? '蔬菜水果' : g.indexOf(1) >= 0 ? '主食' : g.length ? '豆类和奶' : '其他', q = Object.keys(m[n]).filter(function (u) { return m[n][u] > 0; }).map(function (u) { return (u === '克' || u === '毫升' ? Math.ceil(m[n][u] / 5) * 5 : r2(m[n][u])) + ' ' + u; }).join('加 '); gs[k].push(n + (q ? ' ' + q : '')); });
+    return Object.keys(gs).filter(function (k) { return gs[k].length; }).map(function (k) { return [k, gs[k]]; });
+  };
+  // 现在该做哪一顿：过了点或者已经记过的跳过
+  G.mealNow = function (day, now, did) { for (var i = 0; i < day.length; i++) if (!did(i) && D.min(now) < (CUT[day[i].t] || 1440)) return i; return -1; };
+  G.recentFood = function (logs, today) { var a = D.add(today, -60), l = logs.filter(function (t) { return !t.deleted && t.kind === 'food' && t.day >= a && t.name; }), ds = {}, ns = {}, last = l.filter(function (t) { return t.day >= D.add(today, -14) && t.day < today; }), ld = {}; l.forEach(function (t) { ds[t.day] = 1; t.name.split(/[、，,；;和]+/).forEach(function (x) { x = x.trim(); if (x) ns[x] = 1; }); }); last.forEach(function (t) { ld[t.day] = 1; }); var v = last.filter(function (t) { return t.ml; }), n = Object.keys(ld).length; return { days: Object.keys(ds).length, names: Object.keys(ns).slice(-120), per: n ? last.length / n : 0, ml: v.length ? Math.round(v.reduce(function (s, t) { return s + t.ml; }, 0) / v.length / 5) * 5 : 0 }; };
+  // 菜谱排的和实际记到的对一对。只认记录里写了的，没记不等于没吃
+  G.menuLines = function (menu, logs, today) {
+    var end = D.add(menu.wk, 6), to = today < end ? today : end; if (to < menu.wk) return []; var ds = menu.days.slice(0, D.diff(menu.wk, to) + 1), l = logs.filter(function (t) { return !t.deleted && t.kind === 'food' && t.day >= menu.wk && t.day <= to; }), n = ds.reduce(function (s, d) { return s + d.length; }, 0), v = l.filter(function (t) { return t.ml; }), o = [['菜谱和记录', '到 ' + md(to) + ' 菜谱排了 ' + n + ' 顿，记到辅食 ' + l.length + ' 次']];
+    if (v.length) o.push(['每次吃多少', '有 ' + v.length + ' 次记了量，平均每次约 ' + Math.round(v.reduce(function (s, t) { return s + t.ml; }, 0) / v.length) + ' 毫升']);
+    var whole = to === end; (menu.want || []).forEach(function (w) { var c = l.filter(function (t) { return t.name.split(/[、，,；;和\s]+/).some(function (x) { return x && (x.indexOf(bare(w.n)) >= 0 || G.isFood(x, w.n)); }); }).length; o.push([w.n, '这周想吃 ' + w.q + ' ' + w.u + '，' + (whole ? '' : '到现在') + '记到吃了 ' + c + ' 次']); });
+    var all = l.map(function (t) { return t.name; }).join('、'), miss = {}; ds.forEach(function (d) { d.forEach(function (x) { x.foods.forEach(function (f) { var k = bare(f.n); if (G.groups(k).length && all.indexOf(k) < 0) miss[k] = 1; }); }); }); miss = Object.keys(miss); if (l.length && miss.length) o.push(['菜谱里有、没记到吃的', miss.slice(0, 14).join('、')]); return o;
+  };
+
   // ---------- 一段时间的统计 ----------
   var med = function (a) { a = a.slice().sort(function (x, y) { return x - y; }); var n = a.length; return n ? n % 2 ? a[(n - 1) / 2] : (a[n / 2 - 1] + a[n / 2]) / 2 : 0; }, avg = function (a) { return a.length ? a.reduce(function (s, x) { return s + x; }, 0) / a.length : 0; };
   G.days = function (logs, a, b) {
