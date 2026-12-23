@@ -239,8 +239,8 @@ JSON 样例（days 必须正好 7 天，每天的顿数和名称照给出的写�
 {"want":[{"n":"鳕鱼","q":2,"u":"顿"},{"n":"蛋黄","q":4,"u":"个"}],"days":[[{"t":"早上","name":"蛋黄小米粥","foods":[{"n":"小米","q":20,"u":"克"},{"n":"蛋黄","q":1,"u":"个"}],"how":"小米煮到开花，蛋黄压碎拌进去"}]],"say":""}
 
 want：家长明确说了数量的食材。n 食材名照家长的说法，q 数字，u 只能是“顿”或“个”；说“三次”也写“顿”。一共几顿辅食这种不算食材，不写。没说数量的不写。
-foods：这一顿用的全部食材，每样一条。n 写单一食材的名字，不要写“适量蔬菜”；q 是生重或个数；u 只能用 克、个、毫升、勺、片、根、块。水不用写。
-name：菜名，12 个字以内。how：做法和软硬，30 个字以内。say：有要特别告诉家长的才写，60 个字以内，比如哪个要求没照做、为什么；没有就填空字符串。
+foods：这一顿用的全部食材，每样一条，每条都要有量，q 不能是 0。n 写单一食材的名字，不要写“适量蔬菜”；q 是生重或个数；u 只能用 克、个、毫升、勺、片、根、块。水不用写。
+name：菜名，12 个字以内。how：做法和软硬，30 个字以内。say：只有家长的某个要求没照做时才写，40 个字以内，说清哪个没做、为什么，比如“银鳕鱼汞含量偏高，换成了真鳕鱼”。都照做了就填空字符串。不要汇报数量对不对，不要说修改过程，不要写给出的资料里没有的事。
 
 怎么排：
 1. 家长说的食材和数量必须准确做到，数一遍再写：要鳕鱼 2 顿，整周就正好有 2 顿里有鳕鱼；蛋黄 4 个，各顿的蛋黄加起来正好是 4 个。
@@ -260,22 +260,29 @@ const meal = (x, t) => {
 const json = (t) => { const m = String(t).match(/\{[\s\S]*\}/); try { return m && JSON.parse(m[0]); } catch (_) { return null; } };
 const NUMS = "零一二三四五六七八九十";
 // want 是模型从话里听出来的，话里得真有这个食材和这个数才算
-L.wants = (l, said) => (Array.isArray(l) ? l : []).slice(0, 20).map((w) => { const n = L.str(w && w.n, 12).replace(/^银(?=鳕鱼)/, ""), q = +(w && w.q); if (!n || !(q > 0 && q <= 35) || said.indexOf(n) < 0 && !(n.length > 2 && said.indexOf(n.slice(-2)) >= 0)) return null; const zh = NUMS[q] || (q > 10 && q < 20 ? "十" + NUMS[q - 10] : ""); if (said.indexOf(String(q)) < 0 && !(zh && said.indexOf(zh) >= 0) && !(q === 2 && /两|俩/.test(said)) && q !== 7) return null; return { n, q, u: w.u === "个" ? "个" : "顿" }; }).filter(Boolean);
+L.wants = (l, said, avoid) => { const seen = {}; return (Array.isArray(l) ? l : []).slice(0, 20).map((w) => {
+  const n = L.str(w && w.n, 12).replace(/^[银真](?=鳕鱼)/, ""), q = +(w && w.q); if (!n || seen[n] || !(q > 0 && q <= 35) || (avoid || []).some((a) => Grow.isFood(n, a))) return null; const key = said.indexOf(n) >= 0 ? n : n.length > 2 ? n.slice(-2) : ""; if (!key) return null;
+  const zh = NUMS[q] || (q > 10 && q < 20 ? "十" + NUMS[q - 10] : ""), has = (t) => (t.match(/\d+(\.\d+)?/g) || []).some((x) => +x === q) || zh && t.indexOf(zh) >= 0 || q === 2 && /两|俩/.test(t) || q === 7 && /每天|天天/.test(t); let ok = false; for (let p = said.indexOf(key); p >= 0 && !ok; p = said.indexOf(key, p + 1)) ok = has(said.slice(Math.max(0, p - 6), p).replace(/.*[，,。；;、]/, "").replace(/一周|下周|这周|周[一二三四五六日天]/g, "") + "|" + said.slice(p + key.length, p + key.length + 8).replace(/[，,。；;、].*/, "")); if (!ok) return null; seen[n] = 1; return { n, q, u: w.u === "个" ? "个" : "顿" };
+}).filter(Boolean); };
+// 只说了改周几，别的天就不该动：能还原又不影响顿数的，还原成原来的
+L.keepOld = (days, old, q, wd, score) => { const hit = {}; q.replace(/(?:周|星期|礼拜)([一二三四五六日天])/g, (_, c) => { hit[(("日一二三四五六".indexOf(c === "天" ? "日" : c)) - wd + 7) % 7] = 1; return ""; }); if (!Object.keys(hit).length || /(每天|都|全部|其他|别的天)(换|改|不要|加)/.test(q)) return days; let sc = score(days); days.forEach((d, i) => { if (hit[i]) return; d.forEach((x, j) => { const o = old[i] && old[i][j]; if (!o || JSON.stringify(o) === JSON.stringify(x)) return; const n = days.map((a) => a.slice()); n[i][j] = o; const s2 = score(n); if (s2 <= sc) { d[j] = o; sc = s2; } }); }); return days; };
 L.menu = (conf, b) => {
   const t0 = Date.now(), says = (Array.isArray(b.ask) ? b.ask : []).slice(-12).map((x) => L.str(x, 500)).filter(Boolean), q = L.str(b.q, 500), m = Math.round(+b.m * 10) / 10, avoid = Grow.avoids(L.str(b.avoid, 200)), ate = L.str(b.ate, 3000), ts = Grow.MEALS[Math.round(+b.n)] || Grow.MEALS[3], said = says.concat(q).join("。"), opt = { m, avoid, ate };
   if (!(m >= 6 && m < 72)) L.fail(400, m >= 0 && m < 6 ? "满 6 个月以后再排辅食" : "先在宝宝资料里填上生日"); const seven = (d) => Array.isArray(d) && d.length === 7 ? d.map((x) => (Array.isArray(x) && x.length >= ts.length ? ts.map((t, i) => meal(x[i], t)) : [null])) : null, whole = (d) => d && d.every((x) => x.every(Boolean)), old = b.prev ? (Array.isArray(b.prev) && b.prev.length === 7 ? b.prev.map((d) => (Array.isArray(d) ? d : []).map((x) => meal(x, L.str(x && x.t, 4))).filter(Boolean)) : null) : null;
   const src = `${L.str(b.facts, 3000)}\n不能吃的：${avoid.length ? avoid.join("、") : "没填"}\n${ate ? "吃过的：" + ate : "吃过的：记录还少，不清楚"}\n每天 ${ts.length} 顿：${ts.join("、")}`;
   if (Array.isArray(b.only) && old) {                                            // 只换一顿
     const [d, i] = b.only.map((x) => Math.round(+x)), was = old[d] && old[d][i]; if (!was) L.fail(400, "没找到这一顿"); const msg = [{ role: "system", content: L.MENU + '\n\n这一次只换一顿。只输出 {"meal":{"t":"","name":"","foods":[],"how":""},"say":""}。' }, { role: "user", content: `${src}\n\n一周的菜名：${old.map((x, k) => `第 ${k + 1} 天 ${x.map((y) => y.name).join("、")}`).join("；")}\n要换掉的：第 ${d + 1} 天${was.t}的 ${was.name}（${was.foods.map((f) => f.n).join("、")}）\n\n【排一周辅食】${q || "换一个不一样的，和别的几顿也不要重"}` }];
-    for (let k = 0; k < 3; k++) { const t = chat(conf, msg, true, "排菜谱", 1500), v = json(t), x = v && meal(v.meal, was.t), bad = x && Grow.mealBad(x, m, avoid); if (x && !bad) return { meal: x, say: L.str(v.say, 120) }; msg.push({ role: "assistant", content: t }); msg.push({ role: "user", content: `【排一周辅食】${bad ? "不行：" + bad : "格式不对"}。重新给这一顿。` }); }
+    for (let k = 0; k < 3; k++) { const t = chat(conf, msg, true, "排菜谱", 1500), v = json(t), x = v && meal(v.meal, was.t), bad = x && (Grow.mealBad(x, m, avoid) || (k < 2 && x.foods.some((y) => !y.q) ? "每样食材都要写清多少克或几个" : "")); if (x && !bad) return { meal: x, say: L.str(v.say, 120) }; msg.push({ role: "assistant", content: t }); msg.push({ role: "user", content: `【排一周辅食】${bad ? "不行：" + bad : "格式不对"}。重新给这一顿。` }); }
     L.fail(424, "没换成，再试一次");
   }
   const msg = [{ role: "system", content: L.MENU }, { role: "user", content: `${src}${old ? "\n\n现在的菜谱：" + JSON.stringify(old) : ""}${says.length ? "\n\n之前说过的要求：" + says.join("；") : ""}\n\n【排一周辅食】${q || "你来安排"}` }]; let best = null;
   for (let k = 0; k < 3 && (k === 0 || Date.now() - t0 < 100000); k++) {
     const t = chat(conf, msg, true, "排菜谱", 7000), v = json(t), days = seven(v && v.days); let why = "";
     if (!whole(days)) why = `格式不对：days 要正好 7 天，每天 ${ts.length} 顿（${ts.join("、")}），每顿都要有 name 和 foods`;
-    else { const want = L.wants(v.want, said), bad = Grow.menuCheck(days, want, opt), sc = bad.reduce((s, x) => s + (x.t === "bad" ? 100 : x.t === "want" ? 10 : 1), 0); if (!best || sc < best.sc) best = { sc, days, want, say: L.str(v.say, 120) }; if (!bad.length) break; why = bad.slice(0, 12).map((x) => (x.d == null ? "" : `第 ${x.d + 1} 天${x.i == null ? "" : days[x.d][x.i].t}：`) + x.say).join("；"); }
-    msg.push({ role: "assistant", content: t }); msg.push({ role: "user", content: `【排一周辅食】这几处不对：${why}。改好，把整份重新输出一遍。` });
+    else {
+      const want = L.wants(v.want, said, avoid), issues = (d) => Grow.menuCheck(d, want, opt).concat(d.reduce((o, a, i) => o.concat(a.filter((x) => x.foods.some((y) => !y.q)).map((x) => ({ t: "q", d: i, i: a.indexOf(x), say: "食材没写量" }))), [])), score = (l) => l.reduce((s, x) => s + (x.t === "bad" ? 100 : x.t === "want" ? 10 : 1), 0); if (old) L.keepOld(days, old, q, Math.round(+b.wd) || 0, (d) => score(issues(d)));
+      const bad = issues(days), sc = score(bad); if (!best || sc < best.sc) best = { sc, days, want, say: L.str(v.say, 120) }; if (!bad.length) break; why = bad.slice(0, 12).map((x) => (x.d == null ? "" : `第 ${x.d + 1} 天${x.i == null ? "" : days[x.d][x.i].t}：`) + x.say).join("；"); }
+    msg.push({ role: "assistant", content: t }); msg.push({ role: "user", content: `【排一周辅食】这几处不对：${why}。改好，把整份重新输出一遍。say 里不要提这次修改。` });
   }
   if (!best) L.fail(424, "没排成，再试一次"); return { days: best.days, want: best.want, say: best.say };
 };

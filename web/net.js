@@ -208,7 +208,7 @@
     const b = N.baby(o.bb), h = N.homeOf(b.id), t = N.today(), ag = Grow.age(h, t), g = Grow.guide(ag.m), r = Grow.recentFood(N.list(b.id), t), hide = s => b.name ? String(s).split(b.name).join('宝宝') : s, ate = r.days >= 14 ? r.names.join('、') : '';
     if (ag.m < 0) throw new Fail('先在“我的”里填上宝宝生日，菜谱要按月龄排', 400); if (ag.m < 6) throw new Fail('满 6 个月以后再排辅食', 400);
     const facts = `宝宝 ${Grow.ageText(ag.m)}。这个月龄：辅食每天 ${g.meal}，每天至少 4 类${g.each ? '；' + g.each : ''}${g.feel ? '；粗细：' + g.feel : ''}。${r.ml ? `最近每次大约吃 ${r.ml} 毫升。` : ''}从 ${Grow.md(o.wk)} 周${Day.WK[Day.wd(o.wk)]} 开始排 7 天，第 1 天就是这天。`;
-    const j = await N.call('POST', '/api/bb/menu', { q: hide(q), ask: (o.ask || []).map(hide), m: ag.m, facts: hide(facts), avoid: b.avoid || '', ate, n: o.n, prev: o.prev, only: o.only }, { timeout: 280000 }); return { ...j, ate };
+    const j = await N.call('POST', '/api/bb/menu', { q: hide(q), ask: (o.ask || []).map(hide), m: ag.m, facts: hide(facts), avoid: b.avoid || '', ate, n: o.n, wd: Day.wd(o.wk), prev: o.prev, only: o.only }, { timeout: 280000 }); return { ...j, ate };
   };
   N.hear = async wav => (await N.call('POST', '/api/bb/hear?for=ask', wav, { timeout: 90000 })).text || '';
 
