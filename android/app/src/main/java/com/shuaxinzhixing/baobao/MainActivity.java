@@ -251,7 +251,7 @@ public class MainActivity extends Activity {
     private static WebResourceResponse ok(String mime, InputStream in) {
         Map<String, String> h = new HashMap<>();
         h.put("Cache-Control", "no-store");
-        h.put("Content-Security-Policy", "default-src 'self'; connect-src 'self' https:" + (BuildConfig.DEBUG ? " http://10.0.2.2:*" : "") + "; img-src 'self' https: blob: data:; worker-src 'none'; object-src 'none'; style-src 'self' 'unsafe-inline'; base-uri 'none'");
+        h.put("Content-Security-Policy", "default-src 'self'; connect-src 'self' https: blob:" + (BuildConfig.DEBUG ? " http://10.0.2.2:*" : "") + "; img-src 'self' https: blob: data:; worker-src 'none'; object-src 'none'; style-src 'self' 'unsafe-inline'; base-uri 'none'");
         return new WebResourceResponse(mime, mime.startsWith("text/") || mime.endsWith("javascript") || mime.endsWith("json") ? "utf-8" : null, 200, "OK", h, in);
     }
 
